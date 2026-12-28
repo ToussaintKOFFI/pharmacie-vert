@@ -206,3 +206,4 @@ Le favicon SVG est `public/assets/images/favicon.svg` et est déclaré dans les 
 - aucun secret dans le dépôt;
 - migrations par phases fonctionnelles.
 "# pharmacie-verte" 
+"# pharmacie-vert" 
