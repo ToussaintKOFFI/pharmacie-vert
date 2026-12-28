@@ -26,6 +26,10 @@ final class Application
         }
 
         try {
+            if ($this->sessionClientRevoquee()) {
+                header('Location: ' . \App\Helpers\Html::url('/client/connexion'), true, 303);
+                return;
+            }
             $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
             $basePath = parse_url($_ENV['APP_URL'] ?? '', PHP_URL_PATH);
             if (!is_string($basePath) || $basePath === '' || $basePath === '/') {
@@ -49,7 +53,7 @@ final class Application
                 http_response_code(503);
                 header('Retry-After: 1800');
                 header('Content-Type: text/html; charset=utf-8');
-                require $this->racine . '/resources/views/public/maintenance.php';
+                require $this->racine . '/views/maintenance.php';
                 return;
             }
 
@@ -69,6 +73,37 @@ final class Application
         );
 
         return $requete->fetchColumn() === '1';
+    }
+
+    private function sessionClientRevoquee(): bool
+    {
+        if (($_SESSION['type_connexion'] ?? '') !== 'client') {
+            return false;
+        }
+
+        $utilisateurId = filter_var($_SESSION['utilisateur_id'] ?? null, FILTER_VALIDATE_INT);
+        $versionSession = filter_var($_SESSION['version_mot_de_passe_session'] ?? null, FILTER_VALIDATE_INT);
+        $versionActuelle = false;
+        if ($utilisateurId !== false && $utilisateurId !== null && $utilisateurId > 0) {
+            $requete = Database::connexion()->prepare(
+                "SELECT version_mot_de_passe
+                 FROM utilisateurs
+                 WHERE id = :id AND statut = 'actif' LIMIT 1"
+            );
+            $requete->execute(['id' => $utilisateurId]);
+            $versionActuelle = $requete->fetchColumn();
+        }
+
+        if ($versionSession !== false && $versionSession !== null
+            && $versionActuelle !== false && (int) $versionSession === (int) $versionActuelle) {
+            return false;
+        }
+
+        $_SESSION = [];
+        session_regenerate_id(true);
+        $_SESSION['message_client'] = 'Votre session a expiré après une modification de sécurité. Reconnectez-vous.';
+
+        return true;
     }
 
     private function chargerVariablesEnvironnement(): void
@@ -142,7 +177,7 @@ final class Application
         header('X-Content-Type-Options: nosniff');
         header('X-Frame-Options: DENY');
         header('Referrer-Policy: strict-origin-when-cross-origin');
-        header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+        header('Permissions-Policy: camera=(), microphone=(), geolocation=(self)');
 
         if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
             header('Strict-Transport-Security: max-age=31536000');
@@ -191,6 +226,6 @@ final class Application
         };
         $codeErreur = (string) $code;
 
-        require __DIR__ . '/../../resources/views/errors/page.php';
+        require __DIR__ . '/../../views/errors/page.php';
     }
 }

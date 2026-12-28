@@ -18,7 +18,7 @@ final class PanierLivreService
 
     public function ajouter(int $livreId, ?int $utilisateurId, string $identifiantInvite): int
     {
-        ModePaiementService::exigerSimulation();
+        EtatCheckout::exigerOuvert();
         $cleProprietaire = $this->cleProprietaire($utilisateurId, $identifiantInvite);
         if ($livreId < 1) {
             throw new ErreurApplication('Le livre demandé est invalide.', 422);

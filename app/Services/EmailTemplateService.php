@@ -123,7 +123,7 @@ final class EmailTemplateService
             $contenuHtml = str_replace($repere, $fragment, $contenuHtml);
         }
         $marque = (string) ($_ENV['MAIL_FROM_NAME'] ?? 'La Pharmacie Verte');
-        $logoUrl = $this->imageValide('/assets/images/logo-pharmacie-verte.png');
+        $logoUrl = 'cid:logo-pharmacie-verte';
         ob_start();
         require dirname(__DIR__, 2) . '/resources/emails/layout.php';
         $html = (string) ob_get_clean();

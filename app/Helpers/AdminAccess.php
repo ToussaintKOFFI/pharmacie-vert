@@ -19,6 +19,7 @@ final class AdminAccess
         'produits.gerer',
         'commandes.consulter',
         'commandes.gerer',
+        'livraisons.gerer',
         'paiements.consulter',
         'stocks.gerer',
         'formations.gerer',
@@ -37,6 +38,7 @@ final class AdminAccess
     public static function exiger(PDO $connexion, array $permissions): int
     {
         $utilisateurId = self::utilisateurConnecteId();
+        self::exigerMfaActive($connexion, (int) $utilisateurId);
 
         if (!self::aUnePermission($connexion, (int) $utilisateurId, $permissions)) {
             throw new ErreurApplication('Vous ne disposez pas des autorisations nécessaires.', 403);
@@ -48,6 +50,7 @@ final class AdminAccess
     public static function exigerAdministrateur(PDO $connexion): int
     {
         $utilisateurId = self::utilisateurConnecteId();
+        self::exigerMfaActive($connexion, $utilisateurId);
         if (!self::estAdministrateur($connexion, $utilisateurId)) {
             throw new ErreurApplication('Vous ne disposez pas des autorisations nécessaires.', 403);
         }
@@ -84,11 +87,29 @@ final class AdminAccess
     private static function utilisateurConnecteId(): int
     {
         $utilisateurId = filter_var($_SESSION['utilisateur_id'] ?? null, FILTER_VALIDATE_INT);
-        if ($utilisateurId === false || $utilisateurId < 1) {
+        if ($utilisateurId === false || $utilisateurId < 1
+            || ($_SESSION['type_connexion'] ?? '') !== 'administrateur') {
             header('Location: ' . Html::url('/admin/connexion'), true, 303);
             exit;
         }
 
         return (int) $utilisateurId;
+    }
+
+    private static function exigerMfaActive(PDO $connexion, int $utilisateurId): void
+    {
+        $requete = $connexion->prepare(
+            'SELECT mfa_actif, mfa_secret FROM utilisateurs WHERE id = :id AND statut = \'actif\' LIMIT 1'
+        );
+        $requete->execute(['id' => $utilisateurId]);
+        $mfa = $requete->fetch(PDO::FETCH_ASSOC);
+        if ($mfa && (int) $mfa['mfa_actif'] === 1
+            && is_string($mfa['mfa_secret']) && $mfa['mfa_secret'] !== '') {
+            return;
+        }
+
+        unset($_SESSION['utilisateur_id'], $_SESSION['type_connexion'], $_SESSION['_jeton_csrf']);
+        header('Location: ' . Html::url('/admin/connexion'), true, 303);
+        exit;
     }
 }

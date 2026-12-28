@@ -39,6 +39,13 @@ final class EmailWorkerService
                 $donnees = [];
             }
             $imagesIntegrees = $this->imagesNouveauProduit((string) $tache['template_key'], $donnees);
+            $cheminLogo = realpath(dirname(__DIR__, 2) . '/public/assets/images/logo-email-pharmacie-verte.png');
+            if ($cheminLogo !== false) {
+                array_unshift($imagesIntegrees, [
+                    'path' => $cheminLogo,
+                    'cid' => 'logo-pharmacie-verte',
+                ]);
+            }
             if ((string) $tache['template_key'] === 'reinitialisation_mot_de_passe') {
                 $expirationOtp = is_string($donnees['_otp_expire_le'] ?? null)
                     ? strtotime($donnees['_otp_expire_le'] . ' UTC')

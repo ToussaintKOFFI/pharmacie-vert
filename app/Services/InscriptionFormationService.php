@@ -233,7 +233,7 @@ final class InscriptionFormationService
               statut, statut_paiement, notes)
              VALUES
              (:utilisateur_id, :numero, :nom_client, :email, :telephone,
-              :prix, 0, 0, :prix, 'XOF', 'en_attente', 'en_attente', :notes)"
+              :sous_total, 0, 0, :montant_total, 'XOF', 'en_attente', 'en_attente', :notes)"
         );
         $insert->execute([
             'utilisateur_id' => $utilisateurId,
@@ -241,7 +241,8 @@ final class InscriptionFormationService
             'nom_client' => trim($profil['prenom'] . ' ' . $profil['nom']),
             'email' => $profil['email'],
             'telephone' => $profil['telephone'] ?? '',
-            'prix' => $prix,
+            'sous_total' => $prix,
+            'montant_total' => $prix,
             'notes' => 'Inscription formation #' . $formationId . ($sessionId !== null ? ' / session #' . $sessionId : ''),
         ]);
         $commandeId = (int) $this->connexion->lastInsertId();
@@ -250,13 +251,14 @@ final class InscriptionFormationService
             'INSERT INTO commande_articles
              (commande_id, produit_id, nom_produit, reference_produit, quantite,
               prix_unitaire, remise, total_ligne)
-             VALUES (:commande_id, NULL, :titre, :reference, 1, :prix, 0, :prix)'
+             VALUES (:commande_id, NULL, :titre, :reference, 1, :prix_unitaire, 0, :total_ligne)'
         );
         $ligne->execute([
             'commande_id' => $commandeId,
             'titre' => $titre,
             'reference' => 'FORMATION:' . $formationId,
-            'prix' => $prix,
+            'prix_unitaire' => $prix,
+            'total_ligne' => $prix,
         ]);
 
         return $commandeId;

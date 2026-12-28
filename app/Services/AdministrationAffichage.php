@@ -16,7 +16,8 @@ final class AdministrationAffichage
         array $variables,
         string $titre,
         string $espace,
-        array $feuillesStyle = []
+        array $feuillesStyle = [],
+        string $module = 'Administration'
     ): void {
         $jetonCsrf = JetonCsrf::obtenir();
         $messageAdmin = $variables['messageAdmin'] ?? $_SESSION['message_admin'] ?? '';
@@ -27,18 +28,28 @@ final class AdministrationAffichage
         $feuillesStyleAdmin = $feuillesStyle;
         extract($variables, EXTR_SKIP);
 
-        $repertoire = dirname(__DIR__, 2) . '/resources/views/admin';
         if (str_starts_with($vue, 'contact/')) {
-            $repertoire = dirname(__DIR__, 2) . '/resources/views/admin-contact';
             $vue = substr($vue, strlen('contact/'));
         } elseif (str_starts_with($vue, 'sante/')) {
-            $repertoire = dirname(__DIR__, 2) . '/resources/views/admin-sante';
             $vue = substr($vue, strlen('sante/'));
+        } elseif (str_starts_with($vue, 'emails/')) {
+            $vue = substr($vue, strlen('emails/'));
+        }
+        if (preg_match('/\A[A-Z][A-Za-z0-9]*\z/D', $module) !== 1) {
+            throw new \LogicException('Le module de vue d’administration est invalide.');
+        }
+        $moduleVue = strtolower((string) preg_replace('/(?<!^)[A-Z]/', '-$0', $module));
+        $repertoire = dirname(__DIR__, 2) . '/views/' . $moduleVue . '/admin';
+        $repertoireReel = realpath($repertoire);
+        $fichierVue = realpath($repertoire . '/' . $vue . '.php');
+        if ($repertoireReel === false || $fichierVue === false
+            || !str_starts_with($fichierVue, $repertoireReel . DIRECTORY_SEPARATOR)) {
+            throw new \RuntimeException('La vue d’administration demandée est introuvable.');
         }
 
         ob_start();
-        require $repertoire . '/' . $vue . '.php';
+        require $fichierVue;
         $contenu = (string) ob_get_clean();
-        require dirname(__DIR__, 2) . '/resources/views/layouts/administration.php';
+        require dirname(__DIR__, 2) . '/views/layouts/administration.php';
     }
 }

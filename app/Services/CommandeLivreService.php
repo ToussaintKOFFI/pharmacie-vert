@@ -23,7 +23,7 @@ final class CommandeLivreService
         string $cleIdempotence,
         ?string $jetonInvite
     ): array {
-        ModePaiementService::exigerSimulation();
+        EtatCheckout::exigerOuvert();
         if (preg_match('/^[a-f0-9]{64}$/', $cleIdempotence) !== 1
             || ($utilisateurId === null && preg_match('/^[a-f0-9]{64}$/', (string) $jetonInvite) !== 1)) {
             throw new ErreurApplication('La demande de commande est invalide.', 422);
@@ -88,7 +88,7 @@ final class CommandeLivreService
                  (:utilisateur, :numero, :nom, :email, :telephone,
                   :adresse, :ville, :commune, :quartier, :mode_livraison,
                   :sous_total, 0, :frais, :total, 'XOF',
-                  'en_attente', 'en_attente', :cle, 'Achat de livre; paiement exclusivement simulé.')"
+                  'en_attente', 'en_attente', :cle, 'Achat de livre; règlement en attente de confirmation par le prestataire.')"
             );
             $creation->execute([
                 'utilisateur' => $utilisateurId,
@@ -129,7 +129,7 @@ final class CommandeLivreService
             $this->connexion->prepare(
                 "INSERT INTO historique_commandes
                  (commande_id, ancien_statut, nouveau_statut, commentaire, modifie_par)
-                 VALUES (:commande, NULL, 'en_attente', 'Commande de livres créée; paiement en attente de simulation.', :utilisateur)"
+                 VALUES (:commande, NULL, 'en_attente', 'Commande de livres créée; règlement en attente de confirmation.', :utilisateur)"
             )->execute(['commande' => $commandeId, 'utilisateur' => $utilisateurId]);
 
             if ($utilisateurId === null) {
@@ -149,6 +149,15 @@ final class CommandeLivreService
             )->execute(['id' => $panier['id'], 'updated' => gmdate('Y-m-d H:i:s')]);
 
             $this->connexion->commit();
+
+            (new NotificationEventDispatcher($this->connexion))->nouvelleCommande([
+                'id' => $commandeId,
+                'numero_commande' => $numeroCommande,
+                'nom_client' => $nomClient,
+                'montant_total' => $montantTotal,
+                'statut' => 'en_attente',
+                'devise' => 'XOF',
+            ]);
 
             return [
                 'id' => $commandeId,

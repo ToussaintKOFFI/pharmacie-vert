@@ -76,6 +76,9 @@ CREATE TABLE adresses (
   commune VARCHAR(100) NULL,
   quartier VARCHAR(150) NULL,
   adresse_complete TEXT NOT NULL,
+  latitude DECIMAL(10,7) NULL,
+  longitude DECIMAL(10,7) NULL,
+  google_place_id VARCHAR(255) NULL,
   code_postal VARCHAR(20) NULL,
   adresse_par_defaut BOOLEAN NOT NULL DEFAULT FALSE,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -241,6 +244,7 @@ CREATE TABLE commandes (
   devise CHAR(3) NOT NULL DEFAULT 'XOF',
   statut ENUM('en_attente','payee','en_preparation','expediee','livree','annulee','remboursee') NOT NULL DEFAULT 'en_attente',
   statut_paiement ENUM('en_attente','partiel','paye','echoue','rembourse') NOT NULL DEFAULT 'en_attente',
+  methode_paiement ENUM('wave','paiement_livraison') NULL,
   notes TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -316,16 +320,30 @@ CREATE TABLE paiements (
 CREATE TABLE factures (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   commande_id BIGINT UNSIGNED NOT NULL,
+  type_document ENUM('facture','justificatif_test') NOT NULL DEFAULT 'facture',
   numero_facture VARCHAR(100) NOT NULL UNIQUE,
-  montant_ht DECIMAL(12,2) NOT NULL DEFAULT 0,
-  montant_taxes DECIMAL(12,2) NOT NULL DEFAULT 0,
+  identifiant_public CHAR(64) NULL UNIQUE,
+  montant_ht DECIMAL(12,2) NULL DEFAULT NULL,
+  montant_taxes DECIMAL(12,2) NULL DEFAULT NULL,
   montant_ttc DECIMAL(12,2) NOT NULL,
   chemin_pdf VARCHAR(255) NULL,
   date_facturation DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   statut ENUM('emise','annulee') NOT NULL DEFAULT 'emise',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_factures_commande FOREIGN KEY (commande_id) REFERENCES commandes(id),
-  UNIQUE KEY uq_facture_commande (commande_id)
+  UNIQUE KEY uq_facture_commande_type (commande_id, type_document)
+) ENGINE=InnoDB;
+
+CREATE TABLE proformas (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  commande_id BIGINT UNSIGNED NOT NULL UNIQUE,
+  numero_proforma VARCHAR(100) NOT NULL UNIQUE,
+  identifiant_public CHAR(64) NOT NULL UNIQUE,
+  montant DECIMAL(12,2) NOT NULL,
+  devise CHAR(3) NOT NULL DEFAULT 'XOF',
+  date_emission DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_proformas_commande FOREIGN KEY (commande_id) REFERENCES commandes(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE remboursements (
@@ -432,8 +450,12 @@ CREATE TABLE zones_livraison (
   pays VARCHAR(100) NOT NULL,
   ville VARCHAR(100) NULL,
   commune VARCHAR(100) NULL,
+  quartier VARCHAR(150) NULL,
   frais_fixes DECIMAL(12,2) NOT NULL DEFAULT 0,
   frais_par_kg DECIMAL(12,2) NOT NULL DEFAULT 0,
+  delai_estime VARCHAR(120) NULL,
+  conditions_particulieres TEXT NULL,
+  restrictions TEXT NULL,
   statut BOOLEAN NOT NULL DEFAULT TRUE
 ) ENGINE=InnoDB;
 
@@ -442,6 +464,8 @@ CREATE TABLE livraisons (
   commande_id BIGINT UNSIGNED NOT NULL,
   zone_id BIGINT UNSIGNED NULL,
   adresse_livraison TEXT NOT NULL,
+  latitude DECIMAL(10,7) NULL,
+  longitude DECIMAL(10,7) NULL,
   transporteur VARCHAR(150) NULL,
   numero_suivi VARCHAR(150) NULL,
   statut ENUM('en_attente','preparee','expediee','en_cours','livree','retournee') NOT NULL DEFAULT 'en_attente',
@@ -971,6 +995,7 @@ INSERT INTO permissions (nom, description, module) VALUES
 ('produits.gerer', 'Creer et modifier les produits', 'boutique'),
 ('commandes.consulter', 'Consulter les commandes', 'commandes'),
 ('commandes.gerer', 'Gerer les commandes', 'commandes'),
+('livraisons.gerer', 'Gerer les zones et tarifs de livraison', 'livraisons'),
 ('paiements.consulter', 'Consulter les paiements', 'paiements'),
 ('stocks.gerer', 'Gerer les stocks', 'stocks'),
 ('formations.gerer', 'Gerer les formations', 'academie'),
@@ -1366,3 +1391,16 @@ SELECT role.id, permission.id
 FROM roles role
 INNER JOIN permissions permission ON permission.nom = 'tableau_bord.consulter'
 WHERE role.nom = 'direction';
+
+CREATE TABLE migrations_appliquees (
+  fichier VARCHAR(190) NOT NULL PRIMARY KEY,
+  empreinte CHAR(64) NOT NULL,
+  appliquee_le DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO migrations_appliquees (fichier, empreinte) VALUES
+('002_parametres.sql', '1019059edfeec76fe4f4363eb844507e4abbe962aa4ae7b99995632da2b999fb'),
+('003_contenus_pharmacie.sql', '654a77d246e2aadaf942cdd6737e54fdd7ffb71513f20d93ad711a08eadee397'),
+('004_sante_naturelle.sql', 'f088de5f17e1550bebf06d23b6bd653b47a93486ec8a0ef16c4060633bc3b850'),
+('005_contact_assistance.sql', 'bc4c4b0d12bd766a1e3065c2082ccbe987beb804e38c53e1ae3d7d2ff145a557'),
+('006_administration_generale.sql', 'fb5868a48dabac033f32eca023c699fcd44e30e69671a8a15b675423c751c375');

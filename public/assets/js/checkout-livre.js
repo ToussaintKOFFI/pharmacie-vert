@@ -19,12 +19,4 @@
         mettreAJourLivraison();
     }
 
-    const formulairePaiement = document.querySelector('[data-payment-simulation-form]');
-    formulairePaiement?.addEventListener('submit', () => {
-        const bouton = formulairePaiement.querySelector('button[type="submit"]');
-        if (bouton) {
-            bouton.disabled = true;
-            bouton.textContent = 'Simulation en cours…';
-        }
-    });
 })();

@@ -8,6 +8,8 @@
 4. Définir `APP_URL` avec l’URL publique complète de l’application, y compris son éventuel chemin WAMP, par exemple `https://exemple.tld` ou `http://localhost/pharmacie-verte`.
 5. Dans l’administration, ouvrir **Gestion des e-mails → Configuration SMTP**, puis envoyer un courriel de test. Le résultat confirme l’acceptation par le serveur SMTP; il ne prouve pas la livraison en boîte de réception.
 
+Pour actualiser les anciens textes de paiement simulé et de vérification SMTP déjà enregistrés en base, appliquer `database/migrations/029_modeles_emails_professionnels.sql` avec `php scripts/appliquer-migration.php 029_modeles_emails_professionnels.sql` après une sauvegarde.
+
 Les identifiants SMTP sont lus dans l’environnement du serveur. L’interface ne les affiche pas. Le domaine expéditeur doit publier les enregistrements SPF et DKIM recommandés par le fournisseur; publier également une politique DMARC adaptée.
 
 ## Éléments de données
@@ -67,6 +69,8 @@ Créer les dossiers de journaux avec des droits limités si nécessaire. En envi
 
 1. `cron\traiter_emails.php --limit=100` traite les messages prêts dans toutes les catégories.
 2. `cron\relances_clients.php` déclenche les campagnes arrivées à leur date de programmation ainsi que les automatisations clients.
+
+Sur un ordinateur portable, autoriser ces tâches à démarrer sur batterie et à continuer si l’alimentation secteur est débranchée. Garder « Démarrer dès que possible après une exécution planifiée manquée » activé et régler la durée maximale d’exécution à au moins 30 minutes. Sans ces conditions, Windows suspend le traitement de la file lorsque l’ordinateur passe sur batterie.
 
 Le PHP CLI doit charger les mêmes extensions PDO/MySQL et le même `.env`. Avec une tâche configurée pour s’exécuter uniquement quand l’utilisateur est connecté, la session Windows doit rester ouverte. Garder `cron/` hors de la racine publique de production. Le garde `PHP_SAPI === 'cli'` refuse aussi l’exécution HTTP.
 

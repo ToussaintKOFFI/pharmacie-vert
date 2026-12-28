@@ -10,16 +10,7 @@ use Throwable;
 
 final class SimulationPaiementLivreService
 {
-    private const METHODES = [
-        'orange_money' => 'Orange Money',
-        'mtn_money' => 'MTN Mobile Money',
-        'wave' => 'Wave',
-        'moov_money' => 'Moov Money',
-        'visa' => 'Visa',
-        'mastercard' => 'Mastercard',
-        'virement' => 'Virement bancaire',
-        'paiement_livraison' => 'Paiement à la livraison',
-    ];
+    private const METHODES = ['wave' => 'Wave'];
 
     public function __construct(private readonly PDO $connexion)
     {
@@ -169,9 +160,10 @@ final class SimulationPaiementLivreService
     public function fichierNumeriqueInvite(string $jetonInvite, int $livreId): ?array
     {
         $commande = $this->commandeParJeton($jetonInvite);
-        if ($commande === null || $commande['statut_paiement'] !== 'simule'
-            || $this->simulationReussie((int) $commande['id']) === null) {
-            throw new ErreurApplication('Un paiement simulé réussi est nécessaire pour accéder à ce livre.', 403);
+        $waveConfirme = $commande !== null && $commande['statut_paiement'] === 'paye'
+            && $this->waveConfirme((int) $commande['id']);
+        if ($commande === null || !$waveConfirme) {
+            throw new ErreurApplication('Un paiement confirmé par Wave est nécessaire pour accéder à ce livre.', 403);
         }
 
         $referenceLivre = $this->connexion->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
@@ -188,6 +180,16 @@ final class SimulationPaiementLivreService
         $livre = $requete->fetch(PDO::FETCH_ASSOC);
 
         return $livre ?: null;
+    }
+
+    private function waveConfirme(int $commandeId): bool
+    {
+        $requete = $this->connexion->prepare(
+            "SELECT 1 FROM paiements WHERE commande_id = :commande
+             AND prestataire = 'wave' AND statut = 'confirme' LIMIT 1"
+        );
+        $requete->execute(['commande' => $commandeId]);
+        return $requete->fetchColumn() !== false;
     }
 
     private function chargerCommande(string $numeroCommande, bool $verrouiller = false): array

@@ -16,15 +16,9 @@ final class ChangementMotDePasseService
 
     public function changer(int $utilisateurId, mixed $actuel, mixed $nouveau, mixed $confirmation): void
     {
-        if (!is_string($actuel) || $actuel === '' || strlen($actuel) > 200
-            || !is_string($nouveau) || !is_string($confirmation)
-            || !hash_equals($nouveau, $confirmation)) {
-            throw new ErreurApplication('Les informations de mot de passe sont invalides.', 422);
-        }
-
-        $longueur = preg_match_all('/./us', $nouveau);
-        if ($longueur === false || $longueur < 8 || strlen($nouveau) > 72) {
-            throw new ErreurApplication('Le nouveau mot de passe doit comporter au moins 8 caractères et au plus 72 octets.', 422);
+        $nouveau = $this->validerNouveau($nouveau, $confirmation);
+        if (!is_string($actuel) || $actuel === '' || strlen($actuel) > 200) {
+            throw new ErreurApplication('Le mot de passe actuel est incorrect.', 422);
         }
 
         $requete = $this->connexion->prepare(
@@ -40,7 +34,10 @@ final class ChangementMotDePasseService
         }
 
         $miseAJour = $this->connexion->prepare(
-            "UPDATE utilisateurs SET mot_de_passe = :mot_de_passe
+            "UPDATE utilisateurs
+             SET mot_de_passe = :mot_de_passe,
+                 mot_de_passe_configure = 1,
+                 version_mot_de_passe = version_mot_de_passe + 1
              WHERE id = :id AND statut = 'actif'"
         );
         $miseAJour->execute([
@@ -50,6 +47,124 @@ final class ChangementMotDePasseService
         if ($miseAJour->rowCount() !== 1) {
             throw new ErreurApplication('Le mot de passe n’a pas pu être modifié.', 409);
         }
+        $this->notifierModification($utilisateurId);
+    }
+
+    public function configurerOuChanger(
+        int $utilisateurId,
+        mixed $actuel,
+        mixed $nouveau,
+        mixed $confirmation
+    ): void {
+        $nouveau = $this->validerNouveau($nouveau, $confirmation);
+        $verrou = $this->connexion->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        $this->connexion->beginTransaction();
+        try {
+            $requete = $this->connexion->prepare(
+                "SELECT mot_de_passe, mot_de_passe_configure
+                 FROM utilisateurs
+                 WHERE id = :id AND statut = 'actif'
+                 LIMIT 1" . $verrou
+            );
+            $requete->execute(['id' => $utilisateurId]);
+            $compte = $requete->fetch(PDO::FETCH_ASSOC);
+            if (!$compte) {
+                throw new ErreurApplication('Compte client introuvable ou inactif.', 404);
+            }
+
+            $motDePasseConfigure = (bool) $compte['mot_de_passe_configure']
+                && is_string($compte['mot_de_passe'])
+                && $compte['mot_de_passe'] !== '';
+            if ($motDePasseConfigure) {
+                if (!is_string($actuel) || $actuel === '' || strlen($actuel) > 200
+                    || !password_verify($actuel, (string) $compte['mot_de_passe'])) {
+                    throw new ErreurApplication('Le mot de passe actuel est incorrect.', 422);
+                }
+                if (password_verify($nouveau, (string) $compte['mot_de_passe'])) {
+                    throw new ErreurApplication('Choisissez un mot de passe différent de l’actuel.', 422);
+                }
+            }
+
+            $miseAJour = $this->connexion->prepare(
+                "UPDATE utilisateurs
+                 SET mot_de_passe = :mot_de_passe,
+                     mot_de_passe_configure = 1,
+                     version_mot_de_passe = version_mot_de_passe + 1
+                 WHERE id = :id AND statut = 'actif'"
+            );
+            $miseAJour->execute([
+                'mot_de_passe' => password_hash($nouveau, PASSWORD_DEFAULT),
+                'id' => $utilisateurId,
+            ]);
+            if ($miseAJour->rowCount() !== 1) {
+                throw new ErreurApplication('Le mot de passe n’a pas pu être enregistré.', 409);
+            }
+            $this->connexion->commit();
+        } catch (Throwable $exception) {
+            if ($this->connexion->inTransaction()) {
+                $this->connexion->rollBack();
+            }
+            throw $exception;
+        }
+
+        $this->notifierModification($utilisateurId);
+    }
+
+    public function reinitialiser(int $utilisateurId, mixed $nouveau, mixed $confirmation): void
+    {
+        $nouveau = $this->validerNouveau($nouveau, $confirmation);
+        $this->connexion->beginTransaction();
+        try {
+            $miseAJour = $this->connexion->prepare(
+                "UPDATE utilisateurs
+                 SET mot_de_passe = :mot_de_passe,
+                     mot_de_passe_configure = 1,
+                     version_mot_de_passe = version_mot_de_passe + 1
+                 WHERE id = :id AND statut = 'actif'"
+            );
+            $miseAJour->execute([
+                'mot_de_passe' => password_hash($nouveau, PASSWORD_DEFAULT),
+                'id' => $utilisateurId,
+            ]);
+            if ($miseAJour->rowCount() !== 1) {
+                throw new ErreurApplication('Le mot de passe n’a pas pu être réinitialisé.', 409);
+            }
+
+            $invalidation = $this->connexion->prepare(
+                'UPDATE jetons_reinitialisation
+                 SET utilise_le = :utilise_le
+                 WHERE utilisateur_id = :utilisateur_id AND utilise_le IS NULL'
+            );
+            $invalidation->execute([
+                'utilise_le' => gmdate('Y-m-d H:i:s'),
+                'utilisateur_id' => $utilisateurId,
+            ]);
+            $this->connexion->commit();
+        } catch (Throwable $exception) {
+            if ($this->connexion->inTransaction()) {
+                $this->connexion->rollBack();
+            }
+            throw $exception;
+        }
+
+        $this->notifierModification($utilisateurId);
+    }
+
+    private function validerNouveau(mixed $nouveau, mixed $confirmation): string
+    {
+        if (!is_string($nouveau) || !is_string($confirmation) || !hash_equals($nouveau, $confirmation)) {
+            throw new ErreurApplication('La confirmation du mot de passe ne correspond pas.', 422);
+        }
+        $longueur = preg_match_all('/./us', $nouveau);
+        if ($longueur === false || $longueur < 8 || strlen($nouveau) > 72) {
+            throw new ErreurApplication('Le nouveau mot de passe doit comporter au moins 8 caractères et au plus 72 octets.', 422);
+        }
+
+        return $nouveau;
+    }
+
+    private function notifierModification(int $utilisateurId): void
+    {
         try {
             $profil = $this->connexion->prepare(
                 "SELECT prenom, email FROM utilisateurs WHERE id = :id AND statut = 'actif' LIMIT 1"
@@ -60,14 +175,18 @@ final class ChangementMotDePasseService
                 (new EmailQueueService($this->connexion))->mettreEnFile(
                     (string) $donnees['email'],
                     'mot_de_passe_modifie',
-                    ['prenom' => (string) $donnees['prenom'], 'lien_compte' => rtrim((string) ($_ENV['APP_URL'] ?? getenv('APP_URL') ?: ''), '/') . '/client'],
+                    [
+                        'prenom' => (string) $donnees['prenom'],
+                        'lien_compte' => rtrim((string) ($_ENV['APP_URL'] ?? getenv('APP_URL') ?: ''), '/') . '/client',
+                    ],
                     'transactionnel',
                     $utilisateurId,
                     hash('sha256', 'password-change:' . $utilisateurId . ':' . gmdate('YmdHis'))
                 );
             }
         } catch (Throwable $exception) {
-            error_log('La confirmation du changement de mot de passe n’a pas été mise en file.');
+            error_log('La confirmation de modification du mot de passe n’a pas été mise en file ('
+                . get_class($exception) . ').');
         }
     }
 }

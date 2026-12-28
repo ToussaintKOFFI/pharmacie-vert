@@ -41,21 +41,32 @@ final class AdministrationContexte
         );
         $requeteRoles->execute(['id' => $utilisateurId]);
 
-        $notifications = $connexion->prepare(
-            'SELECT id, titre, message, created_at
-             FROM notifications
-             WHERE utilisateur_id = :id AND est_lue = 0 AND canal = \'interne\'
-             ORDER BY created_at DESC, id DESC
-             LIMIT 5'
-        );
-        $notifications->execute(['id' => $utilisateurId]);
+        try {
+            $serviceNotifications = new NotificationService($connexion);
+            $notificationsListe = $serviceNotifications->lister($utilisateurId, 'non_lues', 5);
+            $nombreNotificationsNonLues = $serviceNotifications->compterNonLues($utilisateurId);
+        } catch (\Throwable) {
+            // L’en-tête reste utilisable pendant la mise à niveau vers la migration 022.
+            $notifications = $connexion->prepare(
+                'SELECT id, titre, message, created_at FROM notifications
+                 WHERE utilisateur_id = :id AND est_lue = 0 AND canal = \'interne\'
+                 ORDER BY created_at DESC, id DESC LIMIT 5'
+            );
+            $notifications->execute(['id' => $utilisateurId]);
+            $notificationsListe = $notifications->fetchAll(PDO::FETCH_ASSOC);
+            $nombreNotificationsNonLues = self::compterNotificationsNonLues($connexion, $utilisateurId);
+        }
+        $dernierId = $connexion->prepare('SELECT COALESCE(MAX(id), 0) FROM notifications WHERE utilisateur_id = :id');
+        $dernierId->execute(['id' => $utilisateurId]);
 
         return [
             'profil' => $profil,
             'roles' => $requeteRoles->fetchAll(PDO::FETCH_COLUMN),
             'permissions' => $permissions,
-            'notifications' => $notifications->fetchAll(),
-            'notifications_non_lues' => self::compterNotificationsNonLues($connexion, $utilisateurId),
+            'notifications' => $notificationsListe,
+            'notifications_non_lues' => $nombreNotificationsNonLues,
+            'notifications_dernier_id' => (int) $dernierId->fetchColumn(),
+            'preferences_notifications' => (new NotificationPreferenceService($connexion))->charger($utilisateurId),
             'menu' => self::construireMenu($permissions),
         ];
     }
@@ -92,8 +103,18 @@ final class AdministrationContexte
             $boutique[] = ['titre' => 'Catégories', 'url' => '/admin/categories'];
             $boutique[] = ['titre' => 'Produits et stocks', 'url' => '/admin/produits'];
         }
+        if ($possede(['stocks.gerer'])) {
+            $boutique[] = ['titre' => 'Inventaires et alertes', 'url' => '/admin/inventaires'];
+        }
         if ($possede(['commandes.consulter', 'commandes.gerer'])) {
             $boutique[] = ['titre' => 'Commandes', 'url' => '/admin/commandes'];
+            $boutique[] = ['titre' => 'Retours', 'url' => '/admin/retours'];
+        }
+        if ($possede(['commandes.consulter', 'paiements.consulter'])) {
+            $boutique[] = ['titre' => 'Factures et proformas', 'url' => '/admin/factures'];
+        }
+        if ($possede(['livraisons.gerer'])) {
+            $boutique[] = ['titre' => 'Zones de livraison', 'url' => '/admin/livraisons/zones'];
         }
         if ($possede(['paiements.consulter'])) {
             $boutique[] = ['titre' => 'Achats de livres', 'url' => '/admin/bibliotheque/achats'];
@@ -160,7 +181,9 @@ final class AdministrationContexte
             $groupes[] = ['titre' => 'Clients & assistance', 'liens' => $relations];
         }
 
-        $administration = [];
+        $administration = [
+            ['titre' => 'Double authentification', 'url' => '/admin/mfa/configurer'],
+        ];
         if ($possede(['roles.gerer'])) {
             $administration[] = ['titre' => 'Rôles et permissions', 'url' => '/admin/roles'];
         }

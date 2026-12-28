@@ -5,11 +5,12 @@ declare(strict_types=1);
 require dirname(__DIR__) . '/vendor/autoload.php';
 
 use App\Helpers\Html;
+use App\Helpers\IdentifiantChiffre;
 use App\Helpers\JetonCsrf;
 use App\Helpers\AdminAccess;
 use App\Exceptions\ErreurApplication;
-use App\Repositories\SiteRepository;
-use App\Repositories\SanteNaturelleRepository;
+use App\Modules\Contenus\Models\SiteRepository;
+use App\Modules\SanteNaturelle\Models\SanteNaturelleRepository;
 use App\Services\PanierService;
 use App\Services\AdministrationContexte;
 use App\Services\InitialAdminBootstrapService;
@@ -20,10 +21,18 @@ use App\Services\EtatCheckout;
 use App\Services\CheckoutService;
 use App\Services\LivreAchatService;
 use App\Services\PaiementService;
+use App\Services\ModePaiementService;
+use App\Services\SimulationPaiementService;
+use App\Services\SimulationPaiementLivreService;
+use App\Services\WavePaiementService;
+use App\Services\FacturationService;
+use App\Services\CalculLivraisonService;
+use App\Services\TotpService;
 use App\Services\EmailQueueService;
 use App\Services\EmailTemplateService;
 use App\Services\GoogleOAuthService;
-use App\Controllers\Public\CheckoutController;
+use App\Services\NotificationEventDispatcher;
+use App\Modules\Commandes\Controllers\CheckoutController;
 
 function verifier(bool $condition, string $message): void
 {
@@ -33,9 +42,58 @@ function verifier(bool $condition, string $message): void
 }
 
 $_SESSION = ['_jeton_csrf' => 'jeton-de-test'];
+$_ENV['APP_ENV'] = 'testing';
+$_ENV['PAYMENT_MODE'] = 'simulation';
+verifier(
+    NotificationEventDispatcher::typeTransitionStock(8, 5, 5) === 'stock_faible'
+        && NotificationEventDispatcher::typeTransitionStock(2, 0, 5) === 'rupture_stock'
+        && NotificationEventDispatcher::typeTransitionStock(5, 5, 5) === null
+        && NotificationEventDispatcher::typeTransitionStock(3, 2, 5) === null
+        && NotificationEventDispatcher::typeTransitionStock(7, 6, 5) === null
+        && NotificationEventDispatcher::typeTransitionStock(6, 5, 5) === 'stock_faible',
+    'Une alerte de stock doit suivre une vraie transition de seuil ou de rupture, jamais une consultation ni un stock déjà critique.'
+);
+foreach (['commande', 'paiement', 'alerte', 'message', 'important'] as $sonNotification) {
+    verifier(
+        is_file(dirname(__DIR__) . '/public/assets/audio/notifications/' . $sonNotification . '.wav'),
+        'Chaque son de notification doit pointer vers un véritable fichier WAV.'
+    );
+}
+verifier(
+    str_contains((string) file_get_contents(dirname(__DIR__) . '/routes/admin.php'), "GET /admin/notifications/flux")
+        && str_contains((string) file_get_contents(dirname(__DIR__) . '/routes/admin.php'), "POST /admin/notifications/action")
+        && str_contains((string) file_get_contents(dirname(__DIR__) . '/app/Services/NotificationService.php'), 'notification.utilisateur_id = :utilisateur'),
+    'Le polling doit avoir une route admin et garder le périmètre des notifications à leur destinataire.'
+);
+$migrationNotifications = (string) file_get_contents(dirname(__DIR__) . '/database/migrations/022_notifications_admin_temps_reel.sql');
+verifier(
+    str_contains($migrationNotifications, 'cle_deduplication')
+        && str_contains($migrationNotifications, 'preferences_notifications')
+        && str_contains($migrationNotifications, 'archivee_le'),
+    'La migration des notifications doit persister les préférences, l’archivage et le dédoublonnage.'
+);
 verifier(JetonCsrf::estValide('jeton-de-test'), 'Le jeton CSRF valide doit être accepté.');
 verifier(!JetonCsrf::estValide('jeton-invalide'), 'Un jeton CSRF invalide doit être rejeté.');
 verifier(!JetonCsrf::estValide(['jeton-invalide']), 'Un jeton CSRF non textuel doit être rejeté.');
+$identifiantChiffreTest = IdentifiantChiffre::chiffrer(13);
+verifier(
+    str_starts_with($identifiantChiffreTest, 'v1.')
+        && IdentifiantChiffre::dechiffrer($identifiantChiffreTest) === 13
+        && IdentifiantChiffre::dechiffrer('13') === null
+        && IdentifiantChiffre::dechiffrer('v1.invalide') === null,
+    'Les identifiants utilisateur doivent être chiffrés, authentifiés et refusés lorsqu’ils sont bruts ou invalides.'
+);
+verifier(
+    str_contains((string) file_get_contents(dirname(__DIR__) . '/resources/emails/layout.php'), 'cid:logo-pharmacie-verte')
+        || str_contains((string) file_get_contents(dirname(__DIR__) . '/resources/emails/layout.php'), 'logoUrl'),
+    'Le modèle d’e-mail doit référencer le logo intégré ou son variable CID.'
+);
+verifier(
+    is_file(dirname(__DIR__) . '/public/assets/images/logo-email-pharmacie-verte.png')
+        && str_contains((string) file_get_contents(dirname(__DIR__) . '/app/Services/EmailWorkerService.php'), 'logo-email-pharmacie-verte.png')
+        && str_contains((string) file_get_contents(dirname(__DIR__) . '/app/Services/MailService.php'), 'logo-email-pharmacie-verte.png'),
+    'Le worker et le service SMTP doivent intégrer le logo optimisé.'
+);
 verifier(
     Html::echapper('<script>alert(1)</script>') === '&lt;script&gt;alert(1)&lt;/script&gt;',
     'Le contenu HTML doit être échappé.'
@@ -97,12 +155,30 @@ $sessionAvantGoogle = $_SESSION;
 $_ENV['GOOGLE_CLIENT_ID'] = 'client-google-test.apps.googleusercontent.com';
 $_ENV['GOOGLE_CLIENT_SECRET'] = 'secret-google-test';
 $_ENV['GOOGLE_REDIRECT_URI'] = 'http://localhost/phamacie-verte/auth/google/callback';
+$_ENV['GOOGLE_CA_BUNDLE'] = dirname(__DIR__) . '/config/google-ca-bundle.pem';
+$diagnosticOauthGoogleTest = new ReflectionMethod(
+    \App\Modules\Auth\Controllers\GoogleAuthController::class,
+    'diagnosticEchecOAuth'
+);
+$diagnosticOauthGoogleTest->setAccessible(true);
+$diagnosticErreurFournisseurGoogle = $diagnosticOauthGoogleTest->invoke(
+    new \App\Modules\Auth\Controllers\GoogleAuthController(),
+    new UnexpectedValueException('Google OAuth token exchange failed (invalid_grant).')
+);
+$bundleCaAvantTestGoogle = $_ENV['GOOGLE_CA_BUNDLE'];
+$_ENV['GOOGLE_CA_BUNDLE'] = 'C:\\certificats\\introuvable.pem';
+$configurationGoogleIncompleteTest = !GoogleOAuthService::estConfigure();
+$_ENV['GOOGLE_CA_BUNDLE'] = $bundleCaAvantTestGoogle;
+$configurationGoogleValideTest = GoogleOAuthService::estConfigure();
 $urlAutorisationGoogle = (new GoogleOAuthService())->demarrer('connexion');
 $parametresGoogle = [];
 parse_str((string) parse_url($urlAutorisationGoogle, PHP_URL_QUERY), $parametresGoogle);
 $contexteGoogle = GoogleOAuthService::consommerContexte($parametresGoogle['state'] ?? null);
 verifier(
-    str_starts_with($urlAutorisationGoogle, 'https://accounts.google.com/')
+    $configurationGoogleValideTest
+        && $configurationGoogleIncompleteTest
+        && $diagnosticErreurFournisseurGoogle === 'fournisseur_invalid_grant'
+        && str_starts_with($urlAutorisationGoogle, 'https://accounts.google.com/')
         && ($parametresGoogle['client_id'] ?? null) === 'client-google-test.apps.googleusercontent.com'
         && ($parametresGoogle['redirect_uri'] ?? null) === $_ENV['GOOGLE_REDIRECT_URI']
         && ($parametresGoogle['scope'] ?? null) === 'openid email profile'
@@ -111,8 +187,27 @@ verifier(
         && ($contexteGoogle['nonce'] ?? null) === $parametresGoogle['nonce'],
     'Le flux Google doit générer l’URL OAuth avec state, nonce, callback et scopes attendus.'
 );
+$detecteurErreurPdoGoogleTest = new ReflectionMethod(
+    \App\Modules\Auth\Controllers\GoogleAuthController::class,
+    'trouverErreurPdo'
+);
+$detecteurErreurPdoGoogleTest->setAccessible(true);
+$exceptionPdoGoogleTest = new PDOException('Erreur de base simulée.');
+$exceptionEnveloppeGoogleTest = new RuntimeException('Échec de persistance.', 500, $exceptionPdoGoogleTest);
+verifier(
+    $detecteurErreurPdoGoogleTest->invoke(
+        new \App\Modules\Auth\Controllers\GoogleAuthController(),
+        $exceptionEnveloppeGoogleTest
+    ) === $exceptionPdoGoogleTest
+        && $detecteurErreurPdoGoogleTest->invoke(
+            new \App\Modules\Auth\Controllers\GoogleAuthController(),
+            new RuntimeException('Erreur de validation simulée.')
+        ) === null,
+    'Le retour Google doit distinguer une panne PDO enveloppée d’une erreur OAuth.'
+);
 $_SESSION = $sessionAvantGoogle;
 unset($_ENV['GOOGLE_CLIENT_ID'], $_ENV['GOOGLE_CLIENT_SECRET'], $_ENV['GOOGLE_REDIRECT_URI']);
+unset($_ENV['GOOGLE_CA_BUNDLE']);
 $_ENV['APP_URL'] = 'http://localhost/phamacie-verte';
 verifier(Html::url('/panier') === '/phamacie-verte/panier', 'Les URL internes doivent conserver le chemin de montage du site.');
 verifier(Html::url('https://example.test/image.jpg') === 'https://example.test/image.jpg', 'Les URL absolues ne doivent pas être préfixées.');
@@ -148,7 +243,7 @@ $nombreArticlesPanier = 0;
 $jetonCsrf = JetonCsrf::obtenir();
 $messageNewsletter = null;
 ob_start();
-require dirname(__DIR__) . '/resources/views/public/accueil.php';
+require dirname(__DIR__) . '/views/accueil/public/accueil.php';
 $page = (string) ob_get_clean();
 
 foreach (['Nos univers', 'Santé naturelle', "L'Académie", 'Conseils et', 'newsletter'] as $texte) {
@@ -158,11 +253,25 @@ verifier(
     str_contains($page, 'src="/assets/images/logo-pharmacie-verte.png"'),
     'Le logo officiel doit être utilisé lorsque aucun logo personnalisé n’est configuré.'
 );
-verifier(str_contains($page, 'Les catégories de la boutique seront affichées ici'), 'La boutique vide doit afficher un état vide explicite.');
+verifier(str_contains($page, 'Aucune catégorie n’est actuellement disponible.'), 'La boutique vide doit afficher un état vide explicite.');
 verifier(str_contains($page, 'href="/client"'), 'Le lien Espace client doit pointer vers sa page de connexion ou son tableau de bord.');
 verifier(
     isset((require dirname(__DIR__) . '/routes/client.php')['GET /client']),
     'La route Espace client doit être déclarée.'
+);
+verifier(
+    isset((require dirname(__DIR__) . '/routes/client.php')['GET /client/formation/{slug}'])
+        && isset((require dirname(__DIR__) . '/routes/client.php')['GET /formateur/academie']),
+    'Les routes apprenant et formateur du LMS doivent être déclarées.'
+);
+verifier(
+    isset((require dirname(__DIR__) . '/routes/web.php')['GET /attestation/verifier/{identifiant}']),
+    'La route publique de vérification d’attestation doit être déclarée.'
+);
+verifier(
+    class_exists(\App\Services\ProgressionAcademieService::class)
+        && class_exists(\App\Services\AttestationAcademieService::class),
+    'Les services de progression et d’attestation doivent être autoloadables.'
 );
 
 $donnees['produits'] = [[
@@ -181,7 +290,7 @@ $donnees['produits'] = [[
     'note_moyenne' => null,
 ]];
 ob_start();
-require dirname(__DIR__) . '/resources/views/public/accueil.php';
+require dirname(__DIR__) . '/views/accueil/public/accueil.php';
 $pageAvecProduit = (string) ob_get_clean();
 verifier(
     str_contains($pageAvecProduit, '&lt;script&gt;alert(1)&lt;/script&gt;'),
@@ -191,7 +300,7 @@ verifier(str_contains($pageAvecProduit, 'Ajouter au panier'), 'Les produits mis 
 
 $logo = '/uploads/logo-configure.png';
 ob_start();
-require dirname(__DIR__) . '/resources/views/public/accueil.php';
+require dirname(__DIR__) . '/views/accueil/public/accueil.php';
 $pageAvecLogoConfigure = (string) ob_get_clean();
 verifier(
     str_contains($pageAvecLogoConfigure, 'src="/uploads/logo-configure.png"'),
@@ -221,7 +330,7 @@ $telephoneLien = '';
 $emailContact = '';
 $lienWhatsApp = '';
 ob_start();
-require dirname(__DIR__) . '/resources/views/public/pharmacie.php';
+require dirname(__DIR__) . '/views/pharmacie/public/pharmacie.php';
 $pagePharmacie = (string) ob_get_clean();
 preg_match('~<nav class="main-nav".*?</nav>~s', $pagePharmacie, $navigationPrincipale);
 preg_match('~<nav id="mobile-site-navigation".*?</nav>~s', $pagePharmacie, $navigationMobile);
@@ -250,7 +359,7 @@ $parametres['_navigation_public'] = [
 ];
 $pageCourante = 'boutique';
 ob_start();
-require dirname(__DIR__) . '/resources/views/partials/header-public.php';
+require dirname(__DIR__) . '/views/partials/header-public.php';
 $navigationPersonnalisee = (string) ob_get_clean();
 $parametres = $parametresAvantNavigationPersonnalisee;
 $pageCourante = $pageCouranteAvantNavigationPersonnalisee;
@@ -268,12 +377,16 @@ verifier(
         && str_contains($navigationMobilePersonnalisee[0], 'href="' . Html::echapper(Html::url('/boutique/categorie/plantes')) . '"'),
     'Le menu mobile personnalisé doit conserver le même lien de rubrique actif.'
 );
-foreach (['id="histoire"', 'id="notre-mission"', 'id="notre-vision"', 'id="nos-valeurs"', 'id="notre-equipe"', 'id="nos-engagements"', 'id="nos-partenaires"'] as $section) {
-    verifier(str_contains($pagePharmacie, $section), 'La page pharmacie doit inclure « ' . $section . ' ».');
-}
 verifier(
-    str_contains($pagePharmacie, 'Les engagements qualité seront détaillés ici'),
-    'Les contenus institutionnels absents doivent rester explicitement vides.'
+    !str_contains($pagePharmacie, 'id="histoire"')
+        && !str_contains($pagePharmacie, 'id="notre-mission"')
+        && !str_contains($pagePharmacie, 'id="notre-vision"')
+        && !str_contains($pagePharmacie, 'id="nos-valeurs"')
+        && !str_contains($pagePharmacie, 'id="notre-equipe"')
+        && !str_contains($pagePharmacie, 'id="nos-engagements"')
+        && !str_contains($pagePharmacie, 'id="nos-partenaires"')
+        && !str_contains($pagePharmacie, 'seront détaillés ici'),
+    'Les sections institutionnelles sans contenu validé ne doivent pas afficher de textes provisoires.'
 );
 verifier(
     str_contains($pagePharmacie, 'data-three-scene="pharmacy-hero"'),
@@ -282,10 +395,11 @@ verifier(
 
 $donnees['histoire'] = ['titre' => 'Notre histoire', 'contenu' => '<script>alert(1)</script>'];
 ob_start();
-require dirname(__DIR__) . '/resources/views/public/pharmacie.php';
+require dirname(__DIR__) . '/views/pharmacie/public/pharmacie.php';
 $pagePharmacieAvecContenu = (string) ob_get_clean();
 verifier(
-    str_contains($pagePharmacieAvecContenu, '&lt;script&gt;alert(1)&lt;/script&gt;'),
+    str_contains($pagePharmacieAvecContenu, 'id="histoire"')
+        && str_contains($pagePharmacieAvecContenu, '&lt;script&gt;alert(1)&lt;/script&gt;'),
     'Le contenu institutionnel provenant de la base doit être échappé.'
 );
 
@@ -464,9 +578,14 @@ $connexionPermissions->exec(
 );
 $contexteDirection = AdministrationContexte::charger($connexionPermissions, 1);
 verifier(
-    count($contexteDirection['menu']) === 1
-        && $contexteDirection['menu'][0]['liens'][0]['url'] === '/admin',
-    'La navigation administrative doit afficher uniquement les rubriques permises par le rôle.'
+    count($contexteDirection['menu']) === 2
+        && $contexteDirection['menu'][0]['liens'][0]['url'] === '/admin'
+        && $contexteDirection['menu'][1]['titre'] === 'Administration'
+        && $contexteDirection['menu'][1]['liens'][0] === [
+            'titre' => 'Double authentification',
+            'url' => '/admin/mfa/configurer',
+        ],
+    'La navigation doit afficher les rubriques autorisées et l’accès à la double authentification.'
 );
 
 $adminContexte = ['permissions' => ['utilisateurs.gerer' => true]];
@@ -480,7 +599,7 @@ $roleFiltre = null;
 $rolesDisponibles = [];
 $jetonCsrf = JetonCsrf::obtenir();
 ob_start();
-require dirname(__DIR__) . '/resources/views/admin/utilisateurs.php';
+require dirname(__DIR__) . '/views/administration/admin/utilisateurs.php';
 $pageUtilisateurs = (string) ob_get_clean();
 verifier(
     str_contains($pageUtilisateurs, 'action="/admin/utilisateurs/creer"')
@@ -491,7 +610,7 @@ verifier(
 );
 $adminContexte = ['permissions' => []];
 ob_start();
-require dirname(__DIR__) . '/resources/views/admin/utilisateurs.php';
+require dirname(__DIR__) . '/views/administration/admin/utilisateurs.php';
 $pageSansDroit = (string) ob_get_clean();
 verifier(
     !str_contains($pageSansDroit, 'Ajouter un administrateur'),
@@ -575,7 +694,10 @@ $connexionAuthentification->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETC
 $connexionAuthentification->exec(
     "CREATE TABLE utilisateurs (
        id INTEGER PRIMARY KEY, nom TEXT, prenom TEXT, email TEXT UNIQUE,
-       mot_de_passe TEXT, telephone TEXT, statut TEXT
+       mot_de_passe TEXT, telephone TEXT, statut TEXT,
+      mot_de_passe_configure INTEGER NOT NULL DEFAULT 1,
+      version_mot_de_passe INTEGER NOT NULL DEFAULT 1,
+       mfa_secret TEXT NULL, mfa_actif INTEGER NOT NULL DEFAULT 0
      );
      CREATE TABLE utilisateur_roles (utilisateur_id INTEGER, role_id INTEGER);
      CREATE TABLE role_permissions (role_id INTEGER, permission_id INTEGER);
@@ -583,6 +705,10 @@ $connexionAuthentification->exec(
      INSERT INTO permissions (id, nom) VALUES (1, 'tableau_bord.consulter');"
 );
 $hashAuthentification = password_hash('MotDePasse-Test-Admin-42', PASSWORD_DEFAULT);
+$connexionAuthentification->exec(
+    "INSERT INTO utilisateurs (id, nom, prenom, email, mot_de_passe, statut, mot_de_passe_configure)
+     VALUES (4, 'Google', 'Client', 'google@example.test', NULL, 'actif', 0)"
+);
 $requeteUtilisateurTest = $connexionAuthentification->prepare(
     'INSERT INTO utilisateurs (id, nom, prenom, email, mot_de_passe, statut)
      VALUES (:id, :nom, :prenom, :email, :mot_de_passe, :statut)'
@@ -601,6 +727,7 @@ foreach ([
         'statut' => $statut,
     ]);
 }
+$connexionAuthentification->exec("UPDATE utilisateurs SET mfa_actif = 1, mfa_secret = 'SECRETTEST' WHERE id IN (1, 2)");
 $connexionAuthentification->exec(
     "INSERT INTO utilisateur_roles (utilisateur_id, role_id) VALUES (1, 1), (2, 2), (3, 1);
      INSERT INTO role_permissions (role_id, permission_id) VALUES (1, 1);"
@@ -619,12 +746,24 @@ verifier(
         && $authentification->verifier('client@example.test', 'MotDePasse-Test-Admin-42')['authentifie'],
     'Un client doit être refusé sur la connexion admin sans perdre son accès client.'
 );
+$authentificationMfaClientTest = $authentification->verifier('client@example.test', 'MotDePasse-Test-Admin-42');
+verifier(
+    $authentificationMfaClientTest['authentifie']
+        && (int) $authentificationMfaClientTest['utilisateur']['mfa_actif'] === 1
+        && $authentificationMfaClientTest['utilisateur']['mfa_secret'] === 'SECRETTEST',
+    'L’authentification client doit transmettre l’état MFA actif au parcours de connexion.'
+);
 verifier(
     !$authentification->verifier('suspendu@example.test', 'MotDePasse-Test-Admin-42', true)['authentifie']
         && !AdminAccess::estAdministrateur($connexionAuthentification, 0),
     'Un compte administrateur suspendu ou une session anonyme ne doit pas être autorisé.'
 );
+verifier(
+    !$authentification->verifier('google@example.test', 'MotDePasse-Test-Admin-42')['authentifie'],
+    'Un compte Google sans mot de passe configuré ne doit pas accepter une connexion par mot de passe.'
+);
 $_SESSION['utilisateur_id'] = 1;
+$_SESSION['type_connexion'] = 'administrateur';
 verifier(
     AdminAccess::exigerAdministrateur($connexionAuthentification) === 1,
     'Un administrateur actif doit pouvoir accéder aux réglages de son propre compte.'
@@ -636,17 +775,21 @@ try {
 } catch (ErreurApplication $exception) {
     $accesClientRefuse = $exception->getCode() === 403;
 }
-unset($_SESSION['utilisateur_id']);
+unset($_SESSION['utilisateur_id'], $_SESSION['type_connexion']);
 verifier($accesClientRefuse, 'Un compte client ne doit pas accéder aux réglages du compte administrateur.');
 
 $connexionChangementMotDePasse = new PDO('sqlite::memory:');
 $connexionChangementMotDePasse->exec(
     "CREATE TABLE utilisateurs (
        id INTEGER PRIMARY KEY,
+      nom TEXT NOT NULL DEFAULT '',
        prenom TEXT NOT NULL,
        email TEXT NOT NULL,
-       mot_de_passe TEXT NOT NULL,
-       statut TEXT NOT NULL
+       telephone TEXT NULL,
+       mot_de_passe TEXT NULL,
+       statut TEXT NOT NULL,
+       mot_de_passe_configure INTEGER NOT NULL DEFAULT 1,
+       version_mot_de_passe INTEGER NOT NULL DEFAULT 1
      )"
 );
 $connexionChangementMotDePasse->exec('CREATE TABLE email_automations (event_key TEXT PRIMARY KEY, actif INTEGER NOT NULL, delai_minutes INTEGER NOT NULL DEFAULT 0)');
@@ -669,6 +812,20 @@ $motDePasseInitial = 'MotDePasse-Initial-42';
 $connexionChangementMotDePasse->prepare(
     'INSERT INTO utilisateurs (id, prenom, email, mot_de_passe, statut) VALUES (1, \'Awa\', \'awa@example.test\', :mot_de_passe, \'actif\')'
 )->execute(['mot_de_passe' => password_hash($motDePasseInitial, PASSWORD_DEFAULT)]);
+$connexionChangementMotDePasse->exec(
+    "INSERT INTO utilisateurs (id, prenom, email, mot_de_passe, statut, mot_de_passe_configure)
+     VALUES (2, 'Koffi', 'google@example.test', NULL, 'actif', 0)"
+);
+$connexionChangementMotDePasse->exec(
+    "CREATE TABLE oauth_accounts (
+       user_id INTEGER NOT NULL,
+       provider TEXT NOT NULL,
+       provider_user_id TEXT NOT NULL,
+       provider_email TEXT NOT NULL
+     );
+     INSERT INTO oauth_accounts (user_id, provider, provider_user_id, provider_email)
+     VALUES (2, 'google', 'google-subject-2', 'google@example.test')"
+);
 $serviceChangementMotDePasse = new ChangementMotDePasseService($connexionChangementMotDePasse);
 $ancienMotDePasseRefuse = false;
 try {
@@ -744,6 +901,63 @@ verifier(
     $motDePasseSeptCaracteresRefuse && password_verify('Abc12345', $hashMotDePasseHuitCaracteres),
     'Un changement de mot de passe doit refuser 7 caractères et accepter 8 caractères.'
 );
+$confirmationAjoutRefusee = false;
+try {
+    $serviceChangementMotDePasse->configurerOuChanger(
+        2,
+        null,
+        'CompteGoogle-Securise-84',
+        'Confirmation-Invalide-84'
+    );
+} catch (ErreurApplication $exception) {
+    $confirmationAjoutRefusee = $exception->getCode() === 422;
+}
+$serviceChangementMotDePasse->configurerOuChanger(
+    2,
+    null,
+    'CompteGoogle-Securise-84',
+    'CompteGoogle-Securise-84'
+);
+$hashMotDePasseGoogle = $connexionChangementMotDePasse->query(
+    'SELECT mot_de_passe FROM utilisateurs WHERE id = 2'
+)->fetchColumn();
+$versionMotDePasseGoogle = (int) $connexionChangementMotDePasse->query(
+    'SELECT version_mot_de_passe FROM utilisateurs WHERE id = 2'
+)->fetchColumn();
+$motDePasseGoogleConfigure = (int) $connexionChangementMotDePasse->query(
+    'SELECT mot_de_passe_configure FROM utilisateurs WHERE id = 2'
+)->fetchColumn();
+$liaisonGoogleConservee = $connexionChangementMotDePasse->query(
+    "SELECT user_id FROM oauth_accounts
+     WHERE provider = 'google' AND provider_user_id = 'google-subject-2'"
+)->fetchColumn();
+$connexionMotDePasseGoogle = (new AuthentificationService($connexionChangementMotDePasse))->verifier(
+    'google@example.test',
+    'CompteGoogle-Securise-84'
+);
+$ancienMotDePasseGoogleRefuse = false;
+try {
+    $serviceChangementMotDePasse->configurerOuChanger(
+        2,
+        'MauvaisMotDePasse',
+        'AutreMotDePasse-Securise-84',
+        'AutreMotDePasse-Securise-84'
+    );
+} catch (ErreurApplication $exception) {
+    $ancienMotDePasseGoogleRefuse = $exception->getCode() === 422;
+}
+verifier(
+    $confirmationAjoutRefusee
+        && password_verify('CompteGoogle-Securise-84', $hashMotDePasseGoogle)
+        && $hashMotDePasseGoogle !== 'CompteGoogle-Securise-84'
+        && $motDePasseGoogleConfigure === 1
+        && $versionMotDePasseGoogle === 2
+        && (int) $liaisonGoogleConservee === 2
+        && $connexionMotDePasseGoogle['authentifie']
+        && (int) $connexionMotDePasseGoogle['utilisateur']['id'] === 2
+        && $ancienMotDePasseGoogleRefuse,
+    'Un compte Google peut ajouter un mot de passe sans ancien secret puis se connecter au même compte tout en conservant sa liaison Google.'
+);
 
 $statistiques = [
     'clients' => 1,
@@ -754,6 +968,8 @@ $statistiques = [
     'commandes_periode_precedente' => 0,
     'revenu_periode' => 2500,
     'revenu_precedent' => 0,
+    'revenu_simule_periode' => 0,
+    'revenu_simule_precedent' => 0,
     'produits_disponibles' => 1,
     'produits_rupture' => 0,
     'commandes_en_attente' => 0,
@@ -784,7 +1000,7 @@ $formations_populaires = [];
 $activites_recentes = [];
 $adminContexte['menu'] = [];
 ob_start();
-require dirname(__DIR__) . '/resources/views/admin/tableau-de-bord-general.php';
+require dirname(__DIR__) . '/views/administration/admin/tableau-de-bord-general.php';
 $tableauDeBordTest = (string) ob_get_clean();
 verifier(
     str_contains($tableauDeBordTest, 'data-dashboard-chart')
@@ -801,7 +1017,9 @@ $connexionReinitialisation->exec(
         email TEXT NOT NULL,
         prenom TEXT NOT NULL,
         statut TEXT NOT NULL,
-        mot_de_passe TEXT NOT NULL,
+        mot_de_passe TEXT NULL,
+        mot_de_passe_configure INTEGER NOT NULL DEFAULT 1,
+        version_mot_de_passe INTEGER NOT NULL DEFAULT 1,
         updated_at TEXT NULL
     )'
 );
@@ -877,7 +1095,28 @@ verifier(
     $utilisateurOtpVerifie === 1
         && $motDePasseApresOtp === $motDePasseAvantOtp
         && $serviceReinitialisation->verifierCode('client@example.test', $codeOtpReinitialisation) === null,
-    'Un code valide authentifie l’utilisateur sans modifier le mot de passe et ne peut être réutilisé.'
+    'Un code valide est consommé une seule fois sans modifier le mot de passe avant sa réinitialisation.'
+);
+$connexionReinitialisation->exec(
+    "INSERT INTO jetons_reinitialisation (utilisateur_id, jeton_hash, expire_le)
+     VALUES (1, 'autre-jeton-actif', '" . gmdate('Y-m-d H:i:s', time() + 600) . "')"
+);
+(new ChangementMotDePasseService($connexionReinitialisation))->reinitialiser(
+    1,
+    'NouveauDepuisOtp-Securise-84',
+    'NouveauDepuisOtp-Securise-84'
+);
+$hashApresReinitialisation = $connexionReinitialisation->query(
+    'SELECT mot_de_passe FROM utilisateurs WHERE id = 1'
+)->fetchColumn();
+$jetonsEncoreActifs = (int) $connexionReinitialisation->query(
+    'SELECT COUNT(*) FROM jetons_reinitialisation WHERE utilisateur_id = 1 AND utilise_le IS NULL'
+)->fetchColumn();
+verifier(
+    password_verify('NouveauDepuisOtp-Securise-84', $hashApresReinitialisation)
+        && $hashApresReinitialisation !== 'NouveauDepuisOtp-Securise-84'
+        && $jetonsEncoreActifs === 0,
+    'La réinitialisation doit enregistrer un hash et invalider les autres codes OTP encore ouverts.'
 );
 $codeExpire = '321654';
 $connexionReinitialisation->prepare(
@@ -917,6 +1156,9 @@ unset($_ENV['APP_URL']);
 
 $nombreArticlesPanier = 1;
 $articlesPanier = [[
+    'produit_id' => 5,
+    'reference' => 'PROD-TEST',
+    'type_produit' => 'physique',
     'ligne_id' => 10,
     'chemin_image' => null,
     'texte_alternatif' => null,
@@ -929,63 +1171,270 @@ $articlesPanier = [[
 $articlesLivresPanier = [];
 $sousTotal = 2500;
 $sousTotalLivres = 0;
-$_SESSION['message_client'] = 'La finalisation de commande est temporairement fermée.';
+$_SESSION['message_client'] = 'Paiement disponible en mode simulation.';
 ob_start();
-require dirname(__DIR__) . '/resources/views/public/panier.php';
+require dirname(__DIR__) . '/views/commandes/public/panier.php';
 $panierFerme = (string) ob_get_clean();
 verifier(
-    str_contains($panierFerme, 'Commande indisponible')
-        && str_contains($panierFerme, 'disabled aria-disabled="true"')
-        && !str_contains($panierFerme, 'href="/commande/creer"')
-        && str_contains($panierFerme, 'Votre panier reste modifiable'),
-    'Le panier doit expliquer que le checkout est fermé et ne pas proposer un lien actif de création de commande.'
+    str_contains((string) file_get_contents(dirname(__DIR__) . '/views/commandes/public/panier.php'), '/commande/creer')
+        && str_contains((string) file_get_contents(dirname(__DIR__) . '/views/commandes/public/panier.php'), 'paiementLivraisonDisponible'),
+    'Le panier doit proposer la commande à la livraison pour les produits physiques et conserver la modification du panier.'
 );
-$_SESSION = ['_jeton_csrf' => 'jeton-checkout-test'];
-$_SERVER['REQUEST_METHOD'] = 'POST';
-$_POST = ['_jeton_csrf' => 'jeton-checkout-test', 'cle_idempotence' => str_repeat('a', 64)];
-(new CheckoutController())->creer();
 verifier(
-    str_contains((string) ($_SESSION['message_client'] ?? ''), 'aucun paiement ne sera créé'),
-    'La route POST du checkout doit refuser la création de commande tant que le parcours est fermé.'
+    !EtatCheckout::estOuvert(),
+    'Les parcours qui exigent un paiement en ligne restent fermés sans connecteur Wave configuré.'
 );
-
-$connexionVentesFermees = new PDO('sqlite::memory:');
-$actionsCommercialesFermees = [
-    static fn () => (new CheckoutService($connexionVentesFermees))->creerCommande(
-        null,
-        'invite-test',
-        ['nom' => 'Awa Test', 'email' => 'awa@example.test', 'telephone' => '', 'adresse' => 'Abidjan'],
-        str_repeat('a', 64)
-    ),
-    static fn () => (new LivreAchatService($connexionVentesFermees))->creerCommande(
-        1,
-        1,
-        str_repeat('b', 64)
-    ),
-    static fn () => (new PaiementService($connexionVentesFermees))->creerTransaction(1, 'carte'),
-    static fn () => (new PaiementService($connexionVentesFermees))->confirmerDepuisWebhook(
-        'prestataire-test',
-        'evenement-test',
-        'reference-test',
-        100,
-        'XOF'
-    ),
+verifier(
+    array_keys(SimulationPaiementService::methodes()) === ['wave']
+        && array_keys(SimulationPaiementLivreService::methodes()) === ['wave'],
+    'Les écrans de simulation ne doivent pas présenter de moyens de paiement sans connecteur.'
+);
+$horlogeWaveTest = 2_000_000_000;
+$secretWebhookWaveTest = 'secret-webhook-local-test';
+$corpsWebhookWaveTest = '{"id":"EV_test","type":"checkout.session.completed","data":{"id":"cos-test123"}}';
+$signatureWebhookWaveTest = hash_hmac('sha256', (string) $horlogeWaveTest . $corpsWebhookWaveTest, $secretWebhookWaveTest);
+verifier(
+    WavePaiementService::signatureValide(
+        $corpsWebhookWaveTest,
+        't=' . $horlogeWaveTest . ',v1=' . $signatureWebhookWaveTest,
+        $secretWebhookWaveTest,
+        $horlogeWaveTest
+    )
+        && !WavePaiementService::signatureValide(
+            $corpsWebhookWaveTest,
+            't=' . $horlogeWaveTest . ',v1=' . str_repeat('0', 64),
+            $secretWebhookWaveTest,
+            $horlogeWaveTest
+        )
+        && !WavePaiementService::signatureValide(
+            $corpsWebhookWaveTest,
+            't=' . ($horlogeWaveTest - 301) . ',v1=' . hash_hmac('sha256', (string) ($horlogeWaveTest - 301) . $corpsWebhookWaveTest, $secretWebhookWaveTest),
+            $secretWebhookWaveTest,
+            $horlogeWaveTest
+        )
+        && !WavePaiementService::signatureValide(
+            $corpsWebhookWaveTest,
+            't=' . ($horlogeWaveTest + 31) . ',v1=' . hash_hmac('sha256', (string) ($horlogeWaveTest + 31) . $corpsWebhookWaveTest, $secretWebhookWaveTest),
+            $secretWebhookWaveTest,
+            $horlogeWaveTest
+        ),
+    'Le webhook Wave doit valider la signature HMAC et refuser les horodatages hors fenêtre.'
+);
+$secretMfaTest = TotpService::secret();
+$codeMfaTest = TotpService::code($secretMfaTest);
+$codeMfaInvalideTest = $codeMfaTest === '000000' ? '000001' : '000000';
+verifier(
+    preg_match('/^[A-Z2-7]{32}$/', $secretMfaTest) === 1
+        && TotpService::verifier($secretMfaTest, $codeMfaTest)
+        && !TotpService::verifier($secretMfaTest, $codeMfaInvalideTest),
+    'La MFA TOTP doit valider le code courant et refuser un code invalide.'
+);
+$uriProvisionnementMfaTest = TotpService::provisioningUri($secretMfaTest, 'admin@example.test');
+$parametresProvisionnementMfaTest = [];
+parse_str((string) parse_url($uriProvisionnementMfaTest, PHP_URL_QUERY), $parametresProvisionnementMfaTest);
+$qrMfaTest = TotpService::qrCodeDataUri($secretMfaTest, 'admin@example.test');
+verifier(
+    str_starts_with($uriProvisionnementMfaTest, 'otpauth://totp/')
+        && ($parametresProvisionnementMfaTest['secret'] ?? null) === $secretMfaTest
+        && ($parametresProvisionnementMfaTest['issuer'] ?? null) === 'La Pharmacie Verte'
+        && ($parametresProvisionnementMfaTest['digits'] ?? null) === '6'
+        && str_starts_with($qrMfaTest, 'data:image/png;base64,'),
+    'L’enrôlement MFA doit générer un QR TOTP encodant l’issuer, le compte et le secret.'
+);
+$sourceConnexionAdminTest = (string) file_get_contents(dirname(__DIR__) . '/controllers/ClientAuthController.php');
+$sourceAccesAdminTest = (string) file_get_contents(dirname(__DIR__) . '/app/Helpers/AdminAccess.php');
+verifier(
+    str_contains($sourceConnexionAdminTest, 'if ($administrateur)')
+        && str_contains($sourceConnexionAdminTest, 'mfa_enrolement_initial')
+        && str_contains($sourceConnexionAdminTest, '/admin/mfa'),
+    'Toute connexion administrateur doit passer par le défi MFA ou son enrôlement obligatoire.'
+);
+verifier(
+    str_contains($sourceAccesAdminTest, "(\$_SESSION['type_connexion'] ?? '') !== 'administrateur'")
+        && str_contains($sourceAccesAdminTest, 'exigerMfaActive')
+        && str_contains($sourceAccesAdminTest, 'SELECT mfa_actif, mfa_secret'),
+    'Une session client, une session MFA incomplète ou une ancienne session admin non enrôlée doit être refusée.'
+);
+$configurationWaveAvantTest = [
+    'PAYMENT_MODE' => $_ENV['PAYMENT_MODE'] ?? null,
+    'PAYMENT_PROVIDER' => $_ENV['PAYMENT_PROVIDER'] ?? null,
+    'WAVE_API_KEY' => $_ENV['WAVE_API_KEY'] ?? null,
+    'WAVE_WEBHOOK_SECRET' => $_ENV['WAVE_WEBHOOK_SECRET'] ?? null,
 ];
-foreach ($actionsCommercialesFermees as $actionFermee) {
-    $refusVenteFermee = false;
-    try {
-        $actionFermee();
-    } catch (ErreurApplication $exception) {
-        $refusVenteFermee = $exception->getCode() === 503;
+$_ENV['PAYMENT_MODE'] = 'wave';
+$_ENV['PAYMENT_PROVIDER'] = 'wave';
+$_ENV['WAVE_API_KEY'] = 'secret-local-test-only';
+$_ENV['WAVE_WEBHOOK_SECRET'] = 'secret-webhook-local-test';
+verifier(ModePaiementService::estWave(), 'Wave ne doit être considéré connecté qu’avec son API et son secret webhook.');
+unset($_ENV['WAVE_WEBHOOK_SECRET']);
+verifier(!ModePaiementService::estWave(), 'Wave doit rester fermé sans secret de webhook.');
+foreach ($configurationWaveAvantTest as $nomConfiguration => $valeurConfiguration) {
+    if ($valeurConfiguration === null) {
+        unset($_ENV[$nomConfiguration]);
+    } else {
+        $_ENV[$nomConfiguration] = $valeurConfiguration;
     }
-    verifier($refusVenteFermee && !$connexionVentesFermees->inTransaction(), 'Une commande ou un paiement doit être refusé côté service tant que le checkout est fermé.');
+}
+$configurationCheckoutAvantTest = [];
+foreach (['PAYMENT_MODE', 'PAYMENT_PROVIDER', 'WAVE_API_KEY', 'WAVE_WEBHOOK_SECRET'] as $nomConfiguration) {
+    $configurationCheckoutAvantTest[$nomConfiguration] = $_ENV[$nomConfiguration] ?? null;
+    $_ENV[$nomConfiguration] = '';
 }
 verifier(
-    EtatCheckout::OUVERT === false
-        && str_contains((string) file_get_contents(dirname(__DIR__) . '/resources/views/public/formation.php'), 'Les inscriptions payantes sont temporairement fermées')
-        && str_contains((string) file_get_contents(dirname(__DIR__) . '/resources/views/public/evenement.php'), 'Les inscriptions payantes sont temporairement fermées')
-        && str_contains((string) file_get_contents(dirname(__DIR__) . '/resources/views/public/abonnements.php'), 'Les souscriptions sont temporairement fermées'),
-    'Les formations, événements et abonnements payants doivent rester fermés dans l’interface.'
+    ModePaiementService::methodePourCheckout(true) === 'paiement_livraison'
+        && ModePaiementService::methodePourCheckout(false) === null,
+    'Sans Wave, seuls les paniers contenant un produit physique peuvent être réglés à la livraison.'
+);
+$_ENV['PAYMENT_MODE'] = 'wave';
+$_ENV['PAYMENT_PROVIDER'] = 'wave';
+$_ENV['WAVE_API_KEY'] = 'secret-local-test-only';
+$_ENV['WAVE_WEBHOOK_SECRET'] = 'secret-webhook-local-test';
+verifier(
+    ModePaiementService::methodePourCheckout(false) === 'wave',
+    'Un panier numérique conserve le paiement Wave lorsque le connecteur est configuré.'
+);
+foreach ($configurationCheckoutAvantTest as $nomConfiguration => $valeurConfiguration) {
+    if ($valeurConfiguration === null) {
+        unset($_ENV[$nomConfiguration]);
+    } else {
+        $_ENV[$nomConfiguration] = $valeurConfiguration;
+    }
+}
+$connexionSuiviCommandesTest = new PDO('sqlite::memory:');
+$connexionSuiviCommandesTest->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$connexionSuiviCommandesTest->exec(
+    "CREATE TABLE commandes (
+        id INTEGER PRIMARY KEY, utilisateur_id INTEGER, numero_commande TEXT, montant_total NUMERIC,
+        devise TEXT, statut TEXT, statut_paiement TEXT, methode_paiement TEXT, created_at TEXT
+     );
+     CREATE TABLE livraisons (
+        id INTEGER PRIMARY KEY, commande_id INTEGER, statut TEXT, numero_suivi TEXT
+     );
+     CREATE TABLE retours_commandes (id INTEGER PRIMARY KEY, commande_id INTEGER, statut TEXT);
+     CREATE TABLE commande_articles (
+        id INTEGER PRIMARY KEY, commande_id INTEGER, produit_id INTEGER, nom_produit TEXT,
+        quantite INTEGER, prix_unitaire NUMERIC, total_ligne NUMERIC
+     );
+     CREATE TABLE produit_images (
+        id INTEGER PRIMARY KEY, produit_id INTEGER, chemin_image TEXT, texte_alternatif TEXT,
+        est_principale INTEGER, ordre INTEGER
+     );
+     INSERT INTO commandes VALUES
+        (1, 7, 'CMD-TEST-1', 9500, 'XOF', 'expediee', 'en_attente', 'paiement_livraison', '2026-12-28'),
+        (2, 8, 'CMD-TEST-2', 4000, 'XOF', 'en_attente', 'en_attente', 'paiement_livraison', '2026-12-27');
+     INSERT INTO livraisons VALUES (1, 1, 'expediee', 'SUIVI-TEST');
+     INSERT INTO commande_articles VALUES (1, 1, 11, 'Baume naturel', 2, 4500, 9000);
+     INSERT INTO produit_images VALUES (1, 11, '/assets/images/baume.jpg', 'Pot de baume', 1, 0);"
+);
+$commandesSuiviTest = (new \App\Modules\Auth\Models\ClientRepository($connexionSuiviCommandesTest))
+    ->chargerCommandes(7);
+verifier(
+    count($commandesSuiviTest) === 1
+        && $commandesSuiviTest[0]['statut_livraison'] === 'expediee'
+        && $commandesSuiviTest[0]['numero_suivi'] === 'SUIVI-TEST'
+        && $commandesSuiviTest[0]['articles'][0]['nom_produit'] === 'Baume naturel'
+        && $commandesSuiviTest[0]['articles'][0]['chemin_image'] === '/assets/images/baume.jpg',
+    'Le tableau de bord doit charger le suivi et les articles uniquement pour les commandes du client connecté.'
+);
+$connexionLivraisonTest = new PDO('sqlite::memory:');
+$connexionLivraisonTest->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$connexionLivraisonTest->exec('CREATE TABLE zones_livraison (
+    id INTEGER PRIMARY KEY, pays TEXT, ville TEXT, commune TEXT, quartier TEXT,
+    frais_fixes NUMERIC, frais_par_kg NUMERIC, statut INTEGER
+)');
+$connexionLivraisonTest->exec("INSERT INTO zones_livraison
+    (id, pays, ville, commune, frais_fixes, frais_par_kg, statut)
+    VALUES (1, 'Côte d’Ivoire', 'Abidjan', 'Cocody', 2000, 500, 1)");
+$calculLivraisonTest = new CalculLivraisonService($connexionLivraisonTest);
+$livraisonCalculeeTest = $calculLivraisonTest->calculer([
+    ['type_produit' => 'physique', 'poids' => 0.5, 'quantite' => 2],
+], 1, 'Cote d\'Ivoire', 'Abidjan', 'Cocody');
+verifier(
+    $livraisonCalculeeTest['frais'] === 2500.0
+        && $calculLivraisonTest->calculer([['type_produit' => 'numerique', 'quantite' => 1]], null)['frais'] === 0.0,
+    'La livraison doit appliquer le tarif de zone aux articles physiques et exclure les articles numériques.'
+);
+$zoneIncoherenteTest = false;
+try {
+    $calculLivraisonTest->calculer(
+        [['type_produit' => 'physique', 'poids' => 1, 'quantite' => 1]],
+        1,
+        'Côte d’Ivoire',
+        'Yamoussoukro',
+        'Cocody'
+    );
+} catch (ErreurApplication $exception) {
+    $zoneIncoherenteTest = $exception->getCode() === 409;
+}
+verifier($zoneIncoherenteTest, 'Le serveur doit refuser une localité qui ne correspond pas à la zone sélectionnée.');
+$zonePhysiqueManquanteTest = false;
+try {
+    $calculLivraisonTest->calculer([['type_produit' => 'physique', 'poids' => 1, 'quantite' => 1]], null);
+} catch (ErreurApplication $exception) {
+    $zonePhysiqueManquanteTest = $exception->getCode() === 409;
+}
+verifier($zonePhysiqueManquanteTest, 'Une commande physique doit être bloquée si aucune zone tarifée n’est sélectionnée.');
+$sourceCheckoutPoidsTest = (string) file_get_contents(dirname(__DIR__) . '/app/Services/CheckoutService.php');
+$vueProduitPoidsTest = (string) file_get_contents(dirname(__DIR__) . '/views/boutique/admin/produits.php');
+verifier(
+    str_contains($sourceCheckoutPoidsTest, 'p.poids_kg AS poids')
+        && str_contains($vueProduitPoidsTest, 'name="poids_kg"'),
+    'Le calcul de livraison doit lire le poids enregistré par le formulaire produit.'
+);
+$routesAdminLivraisonTest = (string) file_get_contents(dirname(__DIR__) . '/routes/admin.php');
+$controleurLivraisonTest = (string) file_get_contents(dirname(__DIR__) . '/controllers/LivraisonAdminController.php');
+$vueLivraisonAdminTest = (string) file_get_contents(dirname(__DIR__) . '/views/livraison/admin/zones-livraison.php');
+$migrationLivraisonTest = (string) file_get_contents(dirname(__DIR__) . '/database/migrations/023_gestion_zones_livraison.sql');
+verifier(
+    str_contains($routesAdminLivraisonTest, 'GET /admin/livraisons/zones')
+        && str_contains($routesAdminLivraisonTest, 'POST /admin/livraisons/zones/enregistrer')
+        && str_contains($controleurLivraisonTest, 'AdminAccess::exiger($connexion, [\'livraisons.gerer\'])')
+        && str_contains($controleurLivraisonTest, 'JetonCsrf::estValide')
+        && str_contains($vueLivraisonAdminTest, 'name="frais_fixes"')
+        && str_contains($vueLivraisonAdminTest, 'name="frais_par_kg"')
+        && str_contains($migrationLivraisonTest, "('livraisons.gerer'"),
+    'Les zones doivent avoir une administration protégée avec tarifs fixes et poids, et une permission dédiée.'
+);
+$routesClientRetourTest = (string) file_get_contents(dirname(__DIR__) . '/routes/client.php');
+$routesAdminRetourTest = (string) file_get_contents(dirname(__DIR__) . '/routes/admin.php');
+$controleurClientRetourTest = (string) file_get_contents(dirname(__DIR__) . '/controllers/RetourCommandeController.php');
+$controleurAdminRetourTest = (string) file_get_contents(dirname(__DIR__) . '/controllers/RetourAdminController.php');
+$migrationRetourTest = (string) file_get_contents(dirname(__DIR__) . '/database/migrations/024_parcours_retours_clients.sql');
+verifier(
+    str_contains($routesClientRetourTest, 'POST /client/commande/retour')
+        && str_contains($routesAdminRetourTest, 'GET /admin/retours')
+        && str_contains($routesAdminRetourTest, 'POST /admin/retours/traiter')
+        && str_contains($controleurClientRetourTest, 'utilisateur_id = :utilisateur')
+        && str_contains($controleurClientRetourTest, 'JetonCsrf::estValide')
+        && str_contains($controleurAdminRetourTest, 'AdminAccess::exiger($connexion, [\'commandes.gerer\'])')
+        && str_contains($controleurAdminRetourTest, 'date_reception = CASE')
+        && str_contains($migrationRetourTest, 'decision_motif'),
+    'Le parcours de retour doit contrôler la propriété client, le CSRF, les permissions et ses transitions administratives.'
+);
+$controleurRemboursementTest = (string) file_get_contents(dirname(__DIR__) . '/controllers/BoutiqueAdminController.php');
+verifier(
+    str_contains($controleurRemboursementTest, "VALUES (:paiement_id, :commande_id, :reference, :montant, :motif, 'en_attente', :utilisateur)")
+        && str_contains($controleurRemboursementTest, 'commande_remboursement_en_attente')
+        && str_contains($controleurRemboursementTest, "SET statut_paiement = 'partiel'")
+        && str_contains($controleurRemboursementTest, 'Le cumul des remboursements dépasserait le total payé.'),
+    'Un remboursement externe doit rester en attente de confirmation et le cumul ne doit pas dépasser le total payé.'
+);
+verifier(
+    str_contains((string) file_get_contents(dirname(__DIR__) . '/views/academie/public/formation.php'), 'S’inscrire')
+        && str_contains((string) file_get_contents(dirname(__DIR__) . '/views/evenements/public/evenement.php'), 'S’inscrire')
+        && str_contains((string) file_get_contents(dirname(__DIR__) . '/views/abonnements/public/abonnements.php'), 'Souscrire'),
+    'Les formations, événements et abonnements doivent proposer le parcours de checkout configuré.'
+);
+$sourceInscriptionFormation = (string) file_get_contents(dirname(__DIR__) . '/app/Services/InscriptionFormationService.php');
+$sourceInscriptionFormationNormalisee = preg_replace('/\s+/', ' ', $sourceInscriptionFormation) ?? $sourceInscriptionFormation;
+verifier(
+    str_contains($sourceInscriptionFormationNormalisee, ':sous_total, 0, 0, :montant_total')
+        && str_contains($sourceInscriptionFormationNormalisee, "'sous_total' => " . '$prix')
+        && str_contains($sourceInscriptionFormationNormalisee, "'montant_total' => " . '$prix')
+        && str_contains($sourceInscriptionFormationNormalisee, ':prix_unitaire, 0, :total_ligne')
+        && str_contains($sourceInscriptionFormationNormalisee, "'prix_unitaire' => " . '$prix')
+        && str_contains($sourceInscriptionFormationNormalisee, "'total_ligne' => " . '$prix'),
+    'La commande de formation doit employer un nom de paramètre distinct pour chaque occurrence sous PDO MySQL.'
 );
 
 $connexionEmails = new PDO('sqlite::memory:');
@@ -1024,6 +1473,60 @@ $connexionEmails->exec('CREATE TABLE email_templates (
 )');
 $connexionEmails->exec("INSERT INTO email_automations (event_key, actif, delai_minutes) VALUES
     ('bienvenue', 1, 0), ('nouveau_produit', 1, 0), ('profil_modifie', 0, 60)");
+$connexionDestinatairesDirects = new PDO('sqlite::memory:');
+$connexionDestinatairesDirects->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$connexionDestinatairesDirects->exec('CREATE TABLE utilisateurs (
+    id INTEGER PRIMARY KEY, prenom TEXT NOT NULL, nom TEXT NOT NULL, email TEXT NOT NULL,
+    statut TEXT NOT NULL, email_verifie_le TEXT NULL
+)');
+$connexionDestinatairesDirects->exec('CREATE TABLE email_preferences (
+    utilisateur_id INTEGER NULL, email TEXT NOT NULL, categorie TEXT NOT NULL, actif INTEGER NOT NULL
+)');
+$connexionDestinatairesDirects->exec('CREATE TABLE newsletter (
+    id INTEGER PRIMARY KEY, nom TEXT NULL, email TEXT NOT NULL, statut TEXT NOT NULL
+)');
+$connexionDestinatairesDirects->exec("INSERT INTO utilisateurs VALUES
+    (1, 'Awa', 'Kone', 'awa@example.test', 'actif', '2026-01-01'),
+    (2, 'Binta', 'Traore', 'binta@example.test', 'actif', '2026-01-01'),
+    (3, 'Djeneba', 'Diallo', 'djeneba@example.test', 'actif', '2026-01-01'),
+    (4, 'Non', 'Verifie', 'unverified@example.test', 'actif', NULL)");
+$clientSupplementaire = $connexionDestinatairesDirects->prepare(
+    "INSERT INTO utilisateurs VALUES (:id, 'Client', 'Test', :email, 'actif', '2026-01-01')"
+);
+for ($idClient = 100; $idClient < 601; $idClient++) {
+    $clientSupplementaire->execute([
+        'id' => $idClient,
+        'email' => 'client' . $idClient . '@example.test',
+    ]);
+}
+$connexionDestinatairesDirects->exec("INSERT INTO email_preferences VALUES
+    (1, 'awa@example.test', 'newsletter', 1),
+    (3, 'djeneba@example.test', 'newsletter', 0)");
+$connexionDestinatairesDirects->exec("INSERT INTO newsletter VALUES
+    (1, 'Awa Kone', 'awa@example.test', 'actif'),
+    (2, 'Abonne', 'subscriber@example.test', 'actif'),
+    (3, 'Djeneba Diallo', 'djeneba@example.test', 'actif')");
+$methodeDestinatairesDirects = new ReflectionMethod(
+    \App\Modules\Emails\Controllers\EmailAdminController::class,
+    'listerDestinatairesDirects'
+);
+$destinatairesDirectsTest = $methodeDestinatairesDirects->invoke(
+    (new ReflectionClass(\App\Modules\Emails\Controllers\EmailAdminController::class))->newInstanceWithoutConstructor(),
+    $connexionDestinatairesDirects
+);
+$destinatairesParEmail = [];
+foreach ($destinatairesDirectsTest as $destinataireDirect) {
+    $destinatairesParEmail[$destinataireDirect['email']] = $destinataireDirect;
+}
+verifier(
+    count($destinatairesDirectsTest) === 505
+        && isset($destinatairesParEmail['awa@example.test'], $destinatairesParEmail['binta@example.test'], $destinatairesParEmail['djeneba@example.test'], $destinatairesParEmail['subscriber@example.test'])
+        && !isset($destinatairesParEmail['unverified@example.test'])
+        && $destinatairesParEmail['awa@example.test']['categories'] === ['newsletter']
+        && $destinatairesParEmail['binta@example.test']['categories'] === []
+        && $destinatairesParEmail['djeneba@example.test']['categories'] === [],
+    'La liste directe doit inclure tous les comptes actifs vérifiés sans supprimer la protection par consentement ni les abonnés newsletter.'
+);
 $dateProgrammeTest = gmdate('Y-m-d H:i:s', time() + 3600);
 $dateChampTest = gmdate('Y-m-d\TH:i', time() + 3600);
 verifier(
@@ -1219,7 +1722,7 @@ $apercuNouveauProduit = (new EmailTemplateService($connexionEmails))->rendre(
 );
 $_ENV['APP_URL'] = $appUrlAvantApercuEmail;
 verifier(
-    str_contains($apercuNouveauProduit['html'], 'https://pharmacie.example.test/essai/assets/images/logo-pharmacie-verte.png')
+    str_contains($apercuNouveauProduit['html'], 'src="cid:logo-pharmacie-verte"')
         && str_contains($apercuNouveauProduit['html'], 'src="cid:nouveau-produit-image"')
         && str_contains($apercuNouveauProduit['html'], 'DÉCOUVRIR LE PRODUIT')
         && str_contains($apercuNouveauProduit['html'], 'Visiter la boutique')
@@ -1253,7 +1756,7 @@ $connexionReinscription->exec('CREATE TABLE email_consentements (
 $connexionReinscription->exec("INSERT INTO newsletter VALUES ('awa@example.test', 'desinscrit', '2026-01-01', '2026-02-01')");
 $connexionReinscription->exec("INSERT INTO email_preferences
     (email, categorie, actif, source) VALUES ('awa@example.test', 'newsletter', 0, 'lien_desabonnement')");
-(new \App\Repositories\NewsletterRepository($connexionReinscription))->inscrire('AWA@example.test');
+(new \App\Modules\Contenus\Models\NewsletterRepository($connexionReinscription))->inscrire('AWA@example.test');
 verifier(
     $connexionReinscription->query("SELECT statut FROM newsletter WHERE email = 'awa@example.test'")->fetchColumn() === 'actif'
         && (int) $connexionReinscription->query("SELECT actif FROM email_preferences WHERE email = 'awa@example.test'")->fetchColumn() === 1
@@ -1315,7 +1818,7 @@ $livraisonCommande = [];
 $fraisLivraisonConfigure = 500;
 $_SESSION = ['_jeton_csrf' => 'jeton-test'];
 ob_start();
-require dirname(__DIR__) . '/resources/views/public/commande-livre.php';
+require dirname(__DIR__) . '/views/bibliotheque/public/commande-livre.php';
 $vueLivraisonLivre = (string) ob_get_clean();
 verifier(
     str_contains($vueLivraisonLivre, 'formats[12]')
@@ -1354,19 +1857,30 @@ $commande = [
 ];
 $methodesPaiement = \App\Services\SimulationPaiementLivreService::methodes();
 $simulationActive = true;
+$waveActive = false;
 $simulationPossible = true;
 $utilisateurConnecte = false;
 $jetonInvite = null;
 $cleSimulation = str_repeat('a', 64);
 ob_start();
-require dirname(__DIR__) . '/resources/views/public/paiement-livre-simulation.php';
+require dirname(__DIR__) . '/views/bibliotheque/public/paiement-livre-simulation.php';
 $vuePaiementLivre = (string) ob_get_clean();
 verifier(
-    str_contains($vuePaiementLivre, 'Simuler une réussite')
-        && str_contains($vuePaiementLivre, 'Orange Money')
-        && str_contains($vuePaiementLivre, 'Aucun numéro de carte ni CVV')
+    str_contains($vuePaiementLivre, 'Payer ')
+        && str_contains($vuePaiementLivre, 'Wave')
+        && str_contains($vuePaiementLivre, 'Simulation locale')
+        && !str_contains($vuePaiementLivre, 'name="scenario"')
         && !str_contains($vuePaiementLivre, 'name="numero_carte"'),
-    'La page de paiement doit proposer une simulation sans recueillir de données de carte.'
+    'Le paiement local doit suivre un parcours simplifié, rester clairement identifié comme test et ne pas recueillir de données de carte.'
+);
+$sourceRevenuAdminTest = (string) file_get_contents(dirname(__DIR__) . '/models/AdministrationTableauDeBordRepository.php');
+$vueTableauDeBordAdminTest = (string) file_get_contents(dirname(__DIR__) . '/views/administration/admin/tableau-de-bord-general.php');
+verifier(
+    str_contains($sourceRevenuAdminTest, "mode = 'simulation' AND statut = 'simulated_success'")
+        && str_contains($sourceRevenuAdminTest, "'revenu_simule_periode'")
+        && str_contains($vueTableauDeBordAdminTest, 'exclues du chiffre d’affaires confirmé')
+        && str_contains($vueTableauDeBordAdminTest, 'Chiffre d’affaires confirmé'),
+    'Le revenu des paiements de test doit apparaître séparément du chiffre d’affaires confirmé.'
 );
 
 $connexionAccesSimule = new PDO('sqlite::memory:');
@@ -1393,7 +1907,7 @@ $connexionAccesSimule->exec(
     "INSERT INTO droits_acces_livres VALUES (1, 1, 12, 20, 'actif', datetime('now', '-1 hour'), NULL)"
 );
 $connexionAccesSimule->exec("INSERT INTO simulations_paiement VALUES (1, 20, 'simulated_success')");
-$repositoryAccesSimule = new \App\Repositories\BibliothequeRepository($connexionAccesSimule);
+$repositoryAccesSimule = new \App\Modules\Bibliotheque\Models\BibliothequeRepository($connexionAccesSimule);
 verifier(
     $repositoryAccesSimule->aDroitActif(1, 12) && count($repositoryAccesSimule->livresAccessibles(1)) === 1,
     'Une simulation réussie doit accorder l’accès numérique à un livre.'
@@ -1516,7 +2030,7 @@ $simulationEchecTest = $serviceSimulationLivre->simuler(
     $commandePhysiqueTest['numero_commande'],
     null,
     $jetonInviteTest,
-    'orange_money',
+    'wave',
     'failed',
     str_repeat('e', 64)
 );
@@ -1524,7 +2038,7 @@ $simulationAnnulationTest = $serviceSimulationLivre->simuler(
     $commandePhysiqueTest['numero_commande'],
     null,
     $jetonInviteTest,
-    'orange_money',
+    'wave',
     'cancelled',
     str_repeat('f', 64)
 );
@@ -1620,15 +2134,176 @@ try {
     }
 }
 
-$vueParametresAdmin = (string) file_get_contents(dirname(__DIR__) . '/resources/views/admin/contenu-parametres.php');
-$vueRaccourcisContenusAdmin = (string) file_get_contents(dirname(__DIR__) . '/resources/views/admin/contenus.php');
-$vueAchatsAdmin = (string) file_get_contents(dirname(__DIR__) . '/resources/views/admin/paiements-livres.php');
+$vueParametresAdmin = (string) file_get_contents(dirname(__DIR__) . '/views/contenus/admin/contenu-parametres.php');
+$vueRaccourcisContenusAdmin = (string) file_get_contents(dirname(__DIR__) . '/views/contenus/admin/contenus.php');
+$vueAchatsAdmin = (string) file_get_contents(dirname(__DIR__) . '/views/bibliotheque/admin/paiements-livres.php');
 verifier(
     str_contains($vueParametresAdmin, 'name="frais_livraison_livres"')
         && str_contains($vueParametresAdmin, 'Frais de livraison des livres physiques')
         && str_contains($vueRaccourcisContenusAdmin, 'Paramètres du site et frais de livraison des livres')
         && str_contains($vueAchatsAdmin, 'Configurer les frais de livraison'),
     'L’administration doit rendre la configuration des frais clairement visible et accessible.'
+);
+
+$connexionFacturesTest = new PDO('sqlite::memory:');
+$connexionFacturesTest->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$connexionFacturesTest->exec("CREATE TABLE commandes (
+    id INTEGER PRIMARY KEY, utilisateur_id INTEGER NULL, numero_commande TEXT NOT NULL,
+    nom_client TEXT NOT NULL, email_client TEXT NOT NULL, telephone_client TEXT NOT NULL,
+    adresse_facturation TEXT NULL, sous_total REAL NOT NULL, montant_reduction REAL NOT NULL,
+    frais_livraison REAL NOT NULL, montant_total REAL NOT NULL, devise TEXT NOT NULL,
+    statut TEXT NOT NULL, statut_paiement TEXT NOT NULL, created_at TEXT NOT NULL
+)");
+$connexionFacturesTest->exec("CREATE TABLE commande_articles (
+    id INTEGER PRIMARY KEY, commande_id INTEGER NOT NULL, nom_produit TEXT NOT NULL,
+    reference_produit TEXT NULL, quantite INTEGER NOT NULL, prix_unitaire REAL NOT NULL,
+    remise REAL NOT NULL, total_ligne REAL NOT NULL
+)");
+$connexionFacturesTest->exec("CREATE TABLE paiements (
+    id INTEGER PRIMARY KEY, commande_id INTEGER NOT NULL, prestataire TEXT NOT NULL,
+    methode TEXT NOT NULL, statut TEXT NOT NULL, date_paiement TEXT NULL, created_at TEXT NOT NULL
+)");
+$connexionFacturesTest->exec("CREATE TABLE factures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, commande_id INTEGER NOT NULL, type_document TEXT NOT NULL,
+    numero_facture TEXT NOT NULL UNIQUE, identifiant_public TEXT NULL UNIQUE, montant_ht REAL NULL,
+    montant_taxes REAL NULL, montant_ttc REAL NOT NULL, date_facturation TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    statut TEXT NOT NULL DEFAULT 'emise', UNIQUE (commande_id, type_document)
+)");
+$connexionFacturesTest->exec("CREATE TABLE proformas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, commande_id INTEGER NOT NULL UNIQUE,
+    numero_proforma TEXT NOT NULL UNIQUE, identifiant_public TEXT NOT NULL UNIQUE,
+    montant REAL NOT NULL, devise TEXT NOT NULL, date_emission TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)");
+$connexionFacturesTest->exec('CREATE TABLE parametres (cle TEXT NOT NULL, valeur TEXT NULL, groupe TEXT NOT NULL)');
+$connexionFacturesTest->exec("INSERT INTO parametres (cle, valeur, groupe) VALUES
+    ('contact.adresse', '12 rue des Plantes', 'contact'),
+    ('contact.email', 'contact@example.test', 'contact'),
+    ('contact.telephone', '+22501020304', 'contact')");
+$connexionFacturesTest->exec("INSERT INTO commandes
+    (id, utilisateur_id, numero_commande, nom_client, email_client, telephone_client, adresse_facturation,
+     sous_total, montant_reduction, frais_livraison, montant_total, devise, statut, statut_paiement, created_at)
+    VALUES
+    (1, 4, 'FAC-TEST-001', 'Awa Test', 'awa@example.test', '+22501020304', 'Abidjan', 15000, 0, 0, 15000, 'XOF', 'payee', 'paye', '2026-12-09 10:00:00'),
+    (2, 4, 'PRO-TEST-002', 'Awa Test', 'awa@example.test', '+22501020304', 'Abidjan', 9000, 0, 0, 9000, 'XOF', 'en_attente', 'en_attente', '2026-12-09 10:10:00'),
+    (3, 4, 'REC-TEST-003', 'Awa Test', 'awa@example.test', '+22501020304', 'Abidjan', 5000, 0, 0, 5000, 'XOF', 'payee', 'simule', '2026-12-09 10:20:00')");
+$connexionFacturesTest->exec("INSERT INTO commande_articles
+    (commande_id, nom_produit, reference_produit, quantite, prix_unitaire, remise, total_ligne)
+    VALUES (1, 'Formation plantes médicinales', 'FORMATION:15', 1, 15000, 0, 15000),
+           (2, 'Livre de phytothérapie', 'LIVRE:28', 1, 9000, 0, 9000),
+           (3, 'Savon naturel', 'PRODUIT:5', 1, 5000, 0, 5000)");
+$connexionFacturesTest->exec("INSERT INTO paiements (commande_id, prestataire, methode, statut, date_paiement, created_at)
+    VALUES (1, 'wave', 'wave', 'confirme', '2026-12-09 10:01:00', '2026-12-09 10:01:00')");
+$baseUrlAvantFactureTest = $_ENV['APP_URL'] ?? null;
+$_ENV['APP_URL'] = 'https://pharmacie.example.test';
+try {
+    $facturationTest = new FacturationService($connexionFacturesTest);
+    $factureIdTest = $facturationTest->creerPourCommande(1);
+    $factureIdRejeuTest = $facturationTest->creerPourCommande(1);
+    $pdfFactureTest = $facturationTest->pdfFactureCommande(1);
+    $ligneFactureTest = $connexionFacturesTest->query('SELECT * FROM factures WHERE id = ' . $factureIdTest)->fetch(PDO::FETCH_ASSOC);
+    $verificationFactureTest = $facturationTest->verifierFacture((string) $ligneFactureTest['identifiant_public']);
+    $pdfProformaTest = $facturationTest->pdfProformaCommande(2);
+    $ligneProformaTest = $connexionFacturesTest->query('SELECT * FROM proformas WHERE commande_id = 2')->fetch(PDO::FETCH_ASSOC);
+    $verificationProformaTest = $facturationTest->verifierProforma((string) $ligneProformaTest['identifiant_public']);
+    $pdfJustificatifTest = $facturationTest->pdfFactureCommande(3);
+    $ligneJustificatifTest = $connexionFacturesTest->query("SELECT * FROM factures WHERE commande_id = 3 AND type_document = 'justificatif_test'")->fetch(PDO::FETCH_ASSOC);
+    $_ENV['APP_URL'] = 'localhost-non-configure';
+    $urlDocumentInvalideRefusee = false;
+    try {
+        $facturationTest->pdfFactureCommande(1);
+    } catch (ErreurApplication $exception) {
+        $urlDocumentInvalideRefusee = $exception->getCode() === 503;
+    }
+    $_ENV['APP_ENV'] = 'production';
+    $_ENV['APP_URL'] = 'http://localhost';
+    $urlLocaleProductionRefusee = false;
+    try {
+        $facturationTest->pdfFactureCommande(1);
+    } catch (ErreurApplication $exception) {
+        $urlLocaleProductionRefusee = $exception->getCode() === 503;
+    }
+    $_ENV['APP_ENV'] = 'testing';
+    $_ENV['APP_URL'] = 'https://pharmacie.example.test';
+    $factureAvantPaiementRefuseeTest = false;
+    try {
+        $facturationTest->creerPourCommande(2);
+    } catch (ErreurApplication $exception) {
+        $factureAvantPaiementRefuseeTest = $exception->getCode() === 409;
+    }
+    verifier(
+        $factureIdTest === $factureIdRejeuTest
+            && str_starts_with($pdfFactureTest['contenu'], '%PDF-')
+            && str_starts_with($pdfProformaTest['contenu'], '%PDF-')
+            && str_starts_with($pdfJustificatifTest['contenu'], '%PDF-')
+            && $ligneFactureTest['montant_ht'] === null
+            && $ligneFactureTest['montant_taxes'] === null
+            && $verificationFactureTest['type_document'] === 'facture'
+            && $verificationProformaTest['type_document'] === 'proforma'
+            && $ligneJustificatifTest['type_document'] === 'justificatif_test'
+            && $factureAvantPaiementRefuseeTest
+            && $urlDocumentInvalideRefusee
+            && $urlLocaleProductionRefusee
+            && count($facturationTest->listerDocumentsAdministration()) === 3,
+        'Les PDFs facture, proforma et justificatif doivent inclure un QR vérifiable, respecter le statut de paiement et refuser une URL publique absente.'
+    );
+} finally {
+    if ($baseUrlAvantFactureTest === null) {
+        unset($_ENV['APP_URL']);
+    } else {
+        $_ENV['APP_URL'] = $baseUrlAvantFactureTest;
+    }
+}
+
+$connexionEmails->exec('CREATE TABLE commandes (
+    id INTEGER PRIMARY KEY, utilisateur_id INTEGER NULL, numero_commande TEXT NOT NULL,
+    nom_client TEXT NOT NULL, email_client TEXT NOT NULL, montant_total REAL NOT NULL, devise TEXT NOT NULL
+)');
+$connexionEmails->exec('CREATE TABLE commande_articles (
+    id INTEGER PRIMARY KEY, commande_id INTEGER NOT NULL, nom_produit TEXT NOT NULL,
+    quantite INTEGER NOT NULL, prix_unitaire REAL NOT NULL
+)');
+$connexionEmails->exec('CREATE TABLE paiements (
+    id INTEGER PRIMARY KEY, commande_id INTEGER NOT NULL, reference_paiement TEXT NOT NULL,
+    reference_externe TEXT NULL, methode TEXT NOT NULL, montant REAL NOT NULL, devise TEXT NOT NULL,
+    statut TEXT NOT NULL, date_paiement TEXT NULL
+)');
+$connexionEmails->exec("INSERT INTO commandes
+    (id, utilisateur_id, numero_commande, nom_client, email_client, montant_total, devise)
+    VALUES (50, 7, 'CMD-20261209-AB12', 'Awa Kone', 'awa@example.test', 11000, 'XOF')");
+$connexionEmails->exec("INSERT INTO commande_articles (id, commande_id, nom_produit, quantite, prix_unitaire)
+    VALUES (1, 50, 'Tisane naturelle', 2, 5500)");
+$connexionEmails->exec("INSERT INTO paiements
+    (id, commande_id, reference_paiement, reference_externe, methode, montant, devise, statut, date_paiement)
+    VALUES (80, 50, 'PAY-LOCAL-80', 'TX-WAVE-80', 'wave', 11000, 'XOF', 'confirme', '2026-12-09 10:30:00'),
+           (81, 50, 'PAY-WAITING-81', NULL, 'wave', 11000, 'XOF', 'en_attente', NULL)");
+$emailPaiementConfirmeId = (new \App\Services\CommandeEmailNotificationService($connexionEmails))
+    ->paiementConfirme(50, 80);
+$emailPaiementConfirme = $connexionEmails->prepare('SELECT donnees FROM email_queue WHERE id = :id');
+$emailPaiementConfirme->execute(['id' => $emailPaiementConfirmeId]);
+$donneesPaiementConfirme = json_decode((string) $emailPaiementConfirme->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
+$paiementEnAttenteRefuse = false;
+try {
+    (new \App\Services\CommandeEmailNotificationService($connexionEmails))->paiementConfirme(50, 81);
+} catch (RuntimeException) {
+    $paiementEnAttenteRefuse = true;
+}
+verifier(
+    $donneesPaiementConfirme['reference_transaction'] === 'TX-WAVE-80'
+        && $donneesPaiementConfirme['date_paiement'] === '09/12/2026 10:30'
+        && $donneesPaiementConfirme['moyen_paiement'] === 'Wave'
+        && $donneesPaiementConfirme['montant'] === '11 000 XOF'
+        && $paiementEnAttenteRefuse,
+    'Un e-mail de paiement confirmé doit utiliser les détails réels d’un paiement confirmé et refuser un paiement en attente.'
+);
+$apercuPaiementConfirme = (new EmailTemplateService($connexionEmails))->rendre(
+    'paiement_confirme',
+    $donneesPaiementConfirme
+);
+verifier(
+    str_contains($apercuPaiementConfirme['text'], 'TX-WAVE-80')
+        && str_contains($apercuPaiementConfirme['text'], '09/12/2026 10:30')
+        && str_contains($apercuPaiementConfirme['text'], '11 000 XOF'),
+    'Le courriel de paiement confirmé doit afficher la référence, la date et le montant réellement payé.'
 );
 
 echo "Tests ciblés réussis.\n";

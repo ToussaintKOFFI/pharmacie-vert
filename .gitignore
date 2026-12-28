@@ -5,6 +5,7 @@
 /storage/cache/*
 /storage/livres/*
 /storage/exports/
+/storage/factures/
 /public/uploads/**
 !/public/uploads/**/
 !/public/uploads/**/*.htaccess

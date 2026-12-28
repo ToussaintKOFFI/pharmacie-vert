@@ -8,13 +8,15 @@ use App\Exceptions\ErreurApplication;
 
 final class EtatCheckout
 {
-    /** Réactiver uniquement après validation du paiement et des règles de livraison. */
-    public const OUVERT = false;
+    public static function estOuvert(): bool
+    {
+        return ModePaiementService::estDisponible();
+    }
 
     public static function exigerOuvert(): void
     {
-        if (!self::OUVERT) {
-            throw new ErreurApplication('Les commandes et paiements en ligne sont temporairement fermés.', 503);
+        if (!self::estOuvert()) {
+            throw new ErreurApplication('Le paiement en ligne est momentanément indisponible. Votre panier est conservé.', 503);
         }
     }
 }

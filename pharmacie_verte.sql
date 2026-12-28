@@ -71,6 +71,9 @@ CREATE TABLE adresses (
   commune VARCHAR(100) NULL,
   quartier VARCHAR(150) NULL,
   adresse_complete TEXT NOT NULL,
+  latitude DECIMAL(10,7) NULL,
+  longitude DECIMAL(10,7) NULL,
+  google_place_id VARCHAR(255) NULL,
   code_postal VARCHAR(20) NULL,
   adresse_par_defaut BOOLEAN NOT NULL DEFAULT FALSE,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -310,16 +313,30 @@ CREATE TABLE paiements (
 CREATE TABLE factures (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   commande_id BIGINT UNSIGNED NOT NULL,
+  type_document ENUM('facture','justificatif_test') NOT NULL DEFAULT 'facture',
   numero_facture VARCHAR(100) NOT NULL UNIQUE,
-  montant_ht DECIMAL(12,2) NOT NULL DEFAULT 0,
-  montant_taxes DECIMAL(12,2) NOT NULL DEFAULT 0,
+  identifiant_public CHAR(64) NULL UNIQUE,
+  montant_ht DECIMAL(12,2) NULL DEFAULT NULL,
+  montant_taxes DECIMAL(12,2) NULL DEFAULT NULL,
   montant_ttc DECIMAL(12,2) NOT NULL,
   chemin_pdf VARCHAR(255) NULL,
   date_facturation DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   statut ENUM('emise','annulee') NOT NULL DEFAULT 'emise',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_factures_commande FOREIGN KEY (commande_id) REFERENCES commandes(id),
-  UNIQUE KEY uq_facture_commande (commande_id)
+  UNIQUE KEY uq_facture_commande_type (commande_id, type_document)
+) ENGINE=InnoDB;
+
+CREATE TABLE proformas (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  commande_id BIGINT UNSIGNED NOT NULL UNIQUE,
+  numero_proforma VARCHAR(100) NOT NULL UNIQUE,
+  identifiant_public CHAR(64) NOT NULL UNIQUE,
+  montant DECIMAL(12,2) NOT NULL,
+  devise CHAR(3) NOT NULL DEFAULT 'XOF',
+  date_emission DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_proformas_commande FOREIGN KEY (commande_id) REFERENCES commandes(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE remboursements (
@@ -428,6 +445,9 @@ CREATE TABLE zones_livraison (
   commune VARCHAR(100) NULL,
   frais_fixes DECIMAL(12,2) NOT NULL DEFAULT 0,
   frais_par_kg DECIMAL(12,2) NOT NULL DEFAULT 0,
+  delai_estime VARCHAR(120) NULL,
+  conditions_particulieres TEXT NULL,
+  restrictions TEXT NULL,
   statut BOOLEAN NOT NULL DEFAULT TRUE
 ) ENGINE=InnoDB;
 
@@ -436,6 +456,8 @@ CREATE TABLE livraisons (
   commande_id BIGINT UNSIGNED NOT NULL,
   zone_id BIGINT UNSIGNED NULL,
   adresse_livraison TEXT NOT NULL,
+  latitude DECIMAL(10,7) NULL,
+  longitude DECIMAL(10,7) NULL,
   transporteur VARCHAR(150) NULL,
   numero_suivi VARCHAR(150) NULL,
   statut ENUM('en_attente','preparee','expediee','en_cours','livree','retournee') NOT NULL DEFAULT 'en_attente',
@@ -962,6 +984,7 @@ INSERT INTO permissions (nom, description, module) VALUES
 ('produits.gerer', 'Creer et modifier les produits', 'boutique'),
 ('commandes.consulter', 'Consulter les commandes', 'commandes'),
 ('commandes.gerer', 'Gerer les commandes', 'commandes'),
+('livraisons.gerer', 'Gerer les zones et tarifs de livraison', 'livraisons'),
 ('paiements.consulter', 'Consulter les paiements', 'paiements'),
 ('stocks.gerer', 'Gerer les stocks', 'stocks'),
 ('formations.gerer', 'Gerer les formations', 'academie'),
@@ -985,3 +1008,9 @@ SET FOREIGN_KEY_CHECKS = 1;
 -- 3. Adapter les taxes, mentions legales et moyens de paiement
 --    aux regles applicables avant la mise en production.
 -- ============================================================
+
+CREATE TABLE migrations_appliquees (
+  fichier VARCHAR(190) NOT NULL PRIMARY KEY,
+  empreinte CHAR(64) NOT NULL,
+  appliquee_le DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

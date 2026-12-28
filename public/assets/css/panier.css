@@ -200,3 +200,4 @@
 @media (prefers-reduced-motion: reduce) {
   .cart-item, .cart-item__visual > img, .cart-checkout-button, .cart-continue-link { transition: none; }
 }
+.cart-item__placeholder[hidden]{display:none!important}

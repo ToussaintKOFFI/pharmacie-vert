@@ -77,10 +77,17 @@ final class MailService
                 throw new RuntimeException('Une image intégrée au courriel est invalide.');
             }
             $chemin = realpath((string) $image['path']);
-            $racineImages = realpath(dirname(__DIR__, 2) . '/public/uploads/produits');
-            if ($chemin === false || $racineImages === false
-                || !str_starts_with($chemin, $racineImages . DIRECTORY_SEPARATOR)
-                || !is_file($chemin) || !is_readable($chemin)) {
+            $racineUploads = realpath(dirname(__DIR__, 2) . '/public/uploads/produits');
+            $racineLogo = realpath(dirname(__DIR__, 2) . '/public/assets/images');
+            $autoriseUpload = $chemin !== false
+                && $racineUploads !== false
+                && str_starts_with($chemin, $racineUploads . DIRECTORY_SEPARATOR);
+            $autoriseLogo = $chemin !== false
+                && $image['cid'] === 'logo-pharmacie-verte'
+                && $racineLogo !== false
+                && $chemin === realpath($racineLogo . DIRECTORY_SEPARATOR . 'logo-email-pharmacie-verte.png');
+            if ((!$autoriseUpload && !$autoriseLogo)
+                || $chemin === false || !is_file($chemin) || !is_readable($chemin)) {
                 throw new RuntimeException('Une image intégrée au courriel est introuvable.');
             }
             $typesAutorises = ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];

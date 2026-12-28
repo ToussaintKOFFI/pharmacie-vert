@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services;
 
 use Google\Client;
+use Google\Auth\AccessToken;
+use Google\Auth\HttpHandler\HttpHandlerFactory;
 use RuntimeException;
 use UnexpectedValueException;
 
@@ -15,9 +17,20 @@ final class GoogleOAuthService
 
     public static function estConfigure(): bool
     {
-        return self::valeurEnvironnement('GOOGLE_CLIENT_ID') !== ''
-            && self::valeurEnvironnement('GOOGLE_CLIENT_SECRET') !== ''
-            && class_exists(Client::class);
+        if (self::valeurEnvironnement('GOOGLE_CLIENT_ID') === ''
+            || self::valeurEnvironnement('GOOGLE_CLIENT_SECRET') === ''
+            || !class_exists(Client::class)) {
+            return false;
+        }
+
+        try {
+            $service = new self();
+            $service->configuration();
+            $service->cheminBundleCertificats();
+            return true;
+        } catch (RuntimeException) {
+            return false;
+        }
     }
 
     /**
@@ -74,10 +87,34 @@ final class GoogleOAuthService
         $client = $this->creerClient($configuration);
         $jetons = $client->fetchAccessTokenWithAuthCode($code);
         if (!is_array($jetons) || !empty($jetons['error']) || !is_string($jetons['id_token'] ?? null)) {
-            throw new UnexpectedValueException('Google n’a pas renvoyé de jeton d’identité valide.');
+            $erreurFournisseur = is_array($jetons) ? ($jetons['error'] ?? null) : null;
+            $codeFournisseur = is_string($erreurFournisseur)
+                && preg_match('/^[a-z][a-z0-9_]{0,39}$/D', $erreurFournisseur) === 1
+                    ? $erreurFournisseur
+                    : 'reponse_invalide';
+            throw new UnexpectedValueException('Google OAuth token exchange failed (' . $codeFournisseur . ').');
         }
 
-        $claims = $client->verifyIdToken($jetons['id_token']);
+        $optionsVerification = [
+            'audience' => $configuration['client_id'],
+            'throwException' => true,
+        ];
+        if (self::algorithmeJeton($jetons['id_token']) === 'ES256') {
+            $optionsVerification['issuer'] = 'https://accounts.google.com';
+        }
+        $verificateur = new AccessToken(
+            HttpHandlerFactory::build($client->getHttpClient(), false)
+        );
+        // Google stamps ID tokens with second-level precision. Allow a small
+        // clock skew during JWT verification, matching the 60-second bound
+        // already enforced for the iat claim below.
+        $deriveJwt = \Firebase\JWT\JWT::$leeway;
+        \Firebase\JWT\JWT::$leeway = 60;
+        try {
+            $claims = $verificateur->verify($jetons['id_token'], $optionsVerification);
+        } finally {
+            \Firebase\JWT\JWT::$leeway = $deriveJwt;
+        }
         if (!is_array($claims)) {
             throw new UnexpectedValueException('La signature du jeton d’identité Google est invalide.');
         }
@@ -228,7 +265,7 @@ final class GoogleOAuthService
     {
         $cheminConfigure = self::valeurEnvironnement('GOOGLE_CA_BUNDLE');
         if ($cheminConfigure !== '') {
-            if (!is_file($cheminConfigure) || !is_readable($cheminConfigure)) {
+            if (!$this->fichierCertificatsAccessible($cheminConfigure)) {
                 throw new RuntimeException('Le fichier de certificats GOOGLE_CA_BUNDLE est introuvable ou illisible.');
             }
 
@@ -237,17 +274,50 @@ final class GoogleOAuthService
 
         foreach ([ini_get('curl.cainfo'), ini_get('openssl.cafile')] as $cheminSysteme) {
             if (is_string($cheminSysteme) && trim($cheminSysteme) !== ''
-                && is_file($cheminSysteme) && is_readable($cheminSysteme)) {
+                && $this->fichierCertificatsAccessible($cheminSysteme)) {
                 return $cheminSysteme;
             }
         }
 
         $bundleProjet = dirname(__DIR__, 2) . '/config/google-ca-bundle.pem';
-        if (!is_file($bundleProjet) || !is_readable($bundleProjet)) {
+        if (!$this->fichierCertificatsAccessible($bundleProjet)) {
             throw new RuntimeException('Aucun fichier d’autorités de certification lisible n’est configuré pour la connexion Google.');
         }
 
         return $bundleProjet;
+    }
+
+    private function fichierCertificatsAccessible(string $chemin): bool
+    {
+        if (!is_file($chemin)) {
+            return false;
+        }
+        $fichier = @fopen($chemin, 'rb');
+        if ($fichier === false) {
+            return false;
+        }
+        fclose($fichier);
+
+        return true;
+    }
+
+    private static function algorithmeJeton(string $jeton): ?string
+    {
+        $segments = explode('.', $jeton);
+        if (count($segments) !== 3) {
+            return null;
+        }
+        $partie = strtr($segments[0], '-_', '+/');
+        $partie .= str_repeat('=', (4 - strlen($partie) % 4) % 4);
+        $entete = base64_decode($partie, true);
+        if (!is_string($entete)) {
+            return null;
+        }
+        $donnees = json_decode($entete, true);
+
+        return is_array($donnees) && is_string($donnees['alg'] ?? null)
+            ? $donnees['alg']
+            : null;
     }
 
     private static function valeurEnvironnement(string $cle): string

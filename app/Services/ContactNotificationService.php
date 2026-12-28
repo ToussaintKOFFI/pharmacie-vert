@@ -76,7 +76,7 @@ final class ContactNotificationService
         return $id !== null;
     }
 
-    /** Conservé pour les intégrations historiques; les nouveaux appels utilisent un modèle explicite. */
+    /** Enfile le sujet et le texte transmis avec un modèle transactionnel échappé. */
     public function envoyerMessage(string $destinataire, string $sujet, string $corps): bool
     {
         if (filter_var($destinataire, FILTER_VALIDATE_EMAIL) === false || trim($sujet) === '' || trim($corps) === '') {
@@ -85,9 +85,12 @@ final class ContactNotificationService
 
         return (new EmailQueueService($this->connexion))->mettreEnFile(
             $destinataire,
-            'test_smtp',
-            ['email' => $destinataire, 'administrateur' => $sujet, 'message' => $corps],
-            'transactionnel'
+            'notification_personnalisee',
+            ['sujet' => trim($sujet), 'message' => trim($corps)],
+            'transactionnel',
+            null,
+            null,
+            trim($sujet)
         ) !== null;
     }
 }

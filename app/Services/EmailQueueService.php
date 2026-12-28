@@ -19,6 +19,7 @@ final class EmailQueueService
         'contact_accuse_reception',
         'contact_notification_admin',
         'contact_reponse',
+        'notification_personnalisee',
         'inscription_formation',
         'paiement_confirme',
         'paiement_simule_confirme',

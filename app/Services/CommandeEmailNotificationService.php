@@ -14,7 +14,30 @@ final class CommandeEmailNotificationService
 
     public function paiementConfirme(int $commandeId, int $paiementId): ?int
     {
-        return $this->notifier($commandeId, 'paiement_confirme', 'paiement:' . $paiementId);
+        $commande = $this->chargerCommande($commandeId);
+        $requete = $this->connexion->prepare(
+            "SELECT reference_paiement, reference_externe, methode, montant, devise, date_paiement
+             FROM paiements
+             WHERE id = :paiement AND commande_id = :commande AND statut = 'confirme'
+             LIMIT 1"
+        );
+        $requete->execute(['paiement' => $paiementId, 'commande' => $commandeId]);
+        $paiement = $requete->fetch(PDO::FETCH_ASSOC);
+        $timestampPaiement = is_array($paiement) ? strtotime((string) ($paiement['date_paiement'] ?? '')) : false;
+        if (!$paiement || $timestampPaiement === false
+            || trim((string) ($paiement['reference_externe'] ?: $paiement['reference_paiement'])) === '') {
+            throw new \RuntimeException('Le paiement confirmé est introuvable ou incomplet.');
+        }
+
+        $commande['reference_transaction'] = (string) ($paiement['reference_externe'] ?: $paiement['reference_paiement']);
+        $commande['date_paiement'] = date('d/m/Y H:i', $timestampPaiement);
+        $commande['moyen_paiement'] = match (strtolower((string) $paiement['methode'])) {
+            'wave' => 'Wave',
+            default => ucfirst(str_replace('_', ' ', (string) $paiement['methode'])),
+        };
+        $commande['montant'] = number_format((float) $paiement['montant'], 0, ',', ' ') . ' ' . $paiement['devise'];
+
+        return $this->mettreEnFile($commande, 'paiement_confirme', 'paiement:' . $paiementId);
     }
 
     public function notifierStatut(int $commandeId, string $statut): ?int
@@ -82,6 +105,9 @@ final class CommandeEmailNotificationService
                 'montant' => (string) $commande['montant'],
                 'articles' => (string) $commande['articles'],
                 'lien_commande' => (string) $commande['lien_commande'],
+                'reference_transaction' => (string) ($commande['reference_transaction'] ?? ''),
+                'date_paiement' => (string) ($commande['date_paiement'] ?? ''),
+                'moyen_paiement' => (string) ($commande['moyen_paiement'] ?? ''),
             ],
             'transactionnel',
             $commande['utilisateur_id'] !== null ? (int) $commande['utilisateur_id'] : null,

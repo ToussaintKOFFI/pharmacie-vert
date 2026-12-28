@@ -20,6 +20,29 @@
   margin: 0;
 }
 
+.admin-body .admin-mfa-qr {
+  display: block;
+  width: min(240px, 100%);
+  height: auto;
+  padding: 10px;
+  border: 1px solid #e2e8dc;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.admin-mfa-challenge-page .admin-workspace {
+  margin-left: 0;
+}
+
+.admin-mfa-challenge-page .admin-workspace .admin-main {
+  width: min(600px, calc(100% - 32px));
+  margin: clamp(32px, 12vh, 100px) auto 60px;
+}
+
+.admin-mfa-challenge-page .admin-page-heading {
+  text-align: center;
+}
+
 .admin-body .admin-filter {
   display: flex;
   justify-content: flex-start;
@@ -218,17 +241,395 @@
 .admin-body .admin-link-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid #e9eee6; }
 .admin-body .admin-link-list a { color: #28583b; font-weight: 700; }
 .admin-body .email-template-preview { max-height: 440px; overflow: auto; margin: 10px 0; padding: 14px; border: 1px solid #e2e8dc; border-radius: 10px; background: #f5f8f2; }
+
+/* Orders administration */
+.admin-body .orders-admin-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.admin-body .orders-admin-toolbar {
+  display: flex;
+  min-height: 74px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e7ebe2;
+  background: linear-gradient(135deg, #fffefa 0%, #f7f9f3 100%);
+}
+
+.admin-body .orders-admin-toolbar > div {
+  display: grid;
+  gap: 2px;
+}
+
+.admin-body .orders-admin-label {
+  color: #7a867d;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.admin-body .orders-admin-toolbar strong {
+  color: #1d4a32;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.admin-body .orders-admin-simulation {
+  padding: 6px 10px;
+  border: 1px solid #ddd7bf;
+  border-radius: 999px;
+  color: #756a43;
+  background: #faf6e7;
+  font-size: 10px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.admin-body .orders-admin-table-wrap {
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+}
+
+.admin-body .orders-admin-table {
+  min-width: 1120px;
+  table-layout: fixed;
+}
+
+.admin-body .orders-admin-table th,
+.admin-body .orders-admin-table td {
+  padding: 15px 12px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.admin-body .orders-admin-table th {
+  height: 46px;
+  border-bottom: 1px solid #dde5d8;
+  background: #edf3e8;
+  color: #5d705f;
+  font-size: 9px;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+
+.admin-body .orders-admin-table th:nth-child(1) { width: 16%; }
+.admin-body .orders-admin-table th:nth-child(2) { width: 12%; }
+.admin-body .orders-admin-table th:nth-child(3) { width: 10%; }
+.admin-body .orders-admin-table th:nth-child(4),
+.admin-body .orders-admin-table th:nth-child(5) { width: 10%; }
+.admin-body .orders-admin-table th:nth-child(6) { width: 9%; }
+.admin-body .orders-admin-table th:nth-child(7) { width: 33%; }
+
+.admin-body .orders-admin-table tbody tr {
+  transition: background .16s ease, box-shadow .16s ease;
+}
+
+.admin-body .orders-admin-table tbody tr:hover {
+  background: #fbfcf8;
+  box-shadow: inset 3px 0 #87a66e;
+}
+
+.admin-body .orders-admin-table tbody td {
+  border-bottom: 1px solid #edf0ea;
+}
+
+.admin-body .orders-admin-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.admin-body .orders-reference {
+  color: #244a33;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: -.02em;
+  white-space: nowrap;
+}
+
+.admin-body .orders-client {
+  color: #35483a;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.admin-body .orders-total {
+  display: block;
+  color: #1c4b31;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.admin-body .orders-total span {
+  color: #738076;
+  font-size: 9px;
+  font-weight: 750;
+}
+
+.admin-body .orders-status {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  min-height: 25px;
+  padding: 4px 8px;
+  border: 1px solid #dde5da;
+  border-radius: 999px;
+  color: #536557;
+  background: #f2f5ef;
+  font-size: 9px;
+  font-weight: 750;
+  line-height: 1.25;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.admin-body .orders-status.is-confirmee,
+.admin-body .orders-status.is-livree,
+.admin-body .orders-status.is-payee,
+.admin-body .orders-status.is-simule {
+  border-color: #cfe1cb;
+  color: #28633b;
+  background: #edf7eb;
+}
+
+.admin-body .orders-status.is-expediee,
+.admin-body .orders-status.is-en-cours,
+.admin-body .orders-status.is-en-preparation,
+.admin-body .orders-status.is-partiel {
+  border-color: #d1e1ed;
+  color: #2f6680;
+  background: #edf5f8;
+}
+
+.admin-body .orders-status.is-annulee,
+.admin-body .orders-status.is-retournee,
+.admin-body .orders-status.is-echoue {
+  border-color: #ead4cf;
+  color: #9a4c3e;
+  background: #fbefec;
+}
+
+.admin-body .orders-status.is-en-attente {
+  border-color: #eadfae;
+  color: #806a2e;
+  background: #fbf7df;
+}
+
+.admin-body .orders-date {
+  color: #4e5d52;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.admin-body .orders-date small {
+  display: block;
+  margin-top: 2px;
+  color: #8a938b;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.admin-body .orders-actions {
+  min-width: 290px;
+}
+
+.admin-body .orders-action-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 0 0 7px;
+}
+
+.admin-body .orders-action-form:last-child {
+  margin-bottom: 0;
+}
+
+.admin-body .orders-delivery-form {
+  display: grid;
+  grid-template-columns: minmax(105px, 1fr) minmax(105px, 1fr) minmax(85px, 1fr) auto;
+  width: 100%;
+  align-items: center;
+}
+
+.admin-body .orders-actions :where(input, select) {
+  min-width: 0;
+  min-height: 40px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #ccd8c7;
+  border-radius: 9px;
+  color: #35473a;
+  background: #fffefb;
+  font: inherit;
+  font-size: 11px;
+  box-shadow: 0 1px 2px rgba(28, 56, 38, .035);
+  transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+
+.admin-body .orders-actions select {
+  cursor: pointer;
+}
+
+.admin-body .orders-actions input::placeholder {
+  color: #98a298;
+}
+
+.admin-body .orders-actions :where(input, select):hover {
+  border-color: #b3c3ad;
+  background: #fff;
+}
+
+.admin-body .orders-actions :where(input, select):focus {
+  border-color: #6f9661;
+  box-shadow: 0 0 0 3px rgba(123, 166, 91, .14);
+  outline: none;
+}
+
+.admin-body .orders-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 13px;
+  border: 1px solid #b6c9ae;
+  border-radius: 9px;
+  color: #315b3d;
+  background: #eff5eb;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 750;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 2px 7px rgba(38, 78, 48, .055);
+  transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+
+.admin-body a.orders-button {
+  margin: 0 6px 7px 0;
+  text-decoration: none;
+}
+
+.admin-body .orders-button:hover {
+  border-color: #7fa16e;
+  background: #dfeeda;
+  box-shadow: 0 5px 12px rgba(38, 78, 48, .11);
+  transform: translateY(-1px);
+}
+
+.admin-body .orders-button:active {
+  box-shadow: 0 1px 3px rgba(38, 78, 48, .08);
+  transform: translateY(0);
+}
+
+.admin-body .orders-button.is-primary {
+  border-color: #174b35;
+  color: #fff;
+  background: #174b35;
+}
+
+.admin-body .orders-button.is-primary:hover {
+  background: #123628;
+}
+
+.admin-body .orders-button.is-danger {
+  border-color: #e6cdc7;
+  color: #934d40;
+  background: #fff5f2;
+}
+
+.admin-body .orders-refund {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.admin-body .orders-refund summary {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  padding: 8px 13px;
+  border: 1px solid #e6cdc7;
+  border-radius: 9px;
+  color: #934d40;
+  background: #fff5f2;
+  font-size: 11px;
+  font-weight: 750;
+  list-style: none;
+  cursor: pointer;
+  box-shadow: 0 2px 7px rgba(110, 66, 53, .055);
+  transition: border-color .16s ease, box-shadow .16s ease, background .16s ease, transform .16s ease;
+}
+
+.admin-body .orders-refund summary:hover {
+  border-color: #d7b7af;
+  background: #fdeee9;
+  box-shadow: 0 5px 12px rgba(110, 66, 53, .09);
+  transform: translateY(-1px);
+}
+
+.admin-body .orders-refund summary::-webkit-details-marker {
+  display: none;
+}
+
+.admin-body .orders-refund[open] {
+  display: block;
+  margin-top: 7px;
+  padding: 9px;
+  border: 1px solid #eaded9;
+  border-radius: 10px;
+  background: #fffafa;
+}
+
+.admin-body .orders-refund-form {
+  display: grid;
+  grid-template-columns: 82px minmax(120px, 1fr) auto;
+  margin-top: 8px !important;
+}
 .admin-body .email-template-preview pre { white-space: pre-wrap; }
 
 @media (max-width: 900px) {
   .admin-body .admin-overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-body .admin-dashboard-grid { grid-template-columns: 1fr; }
+  .admin-body .orders-admin-toolbar {
+    border-radius: 12px 12px 0 0;
+  }
+
+  .admin-body .orders-admin-table {
+    min-width: 1020px;
+  }
+
+  .admin-body .orders-delivery-form {
+    grid-template-columns: repeat(2, minmax(120px, 1fr));
+  }
+
+  .admin-body .orders-delivery-form .orders-button {
+    width: 100%;
+  }
 }
 @media (max-width: 560px) {
   .admin-body .admin-form-grid { grid-template-columns: 1fr; }
   .admin-body .admin-form-grid .admin-form-span { grid-column: auto; }
   .admin-body .admin-filter-form { align-items: stretch; }
   .admin-body .admin-overview-grid article { padding: 14px; }
+  .admin-body .orders-admin-toolbar {
+    min-height: 64px;
+    padding: 13px 14px;
+  }
+
+  .admin-body .orders-admin-simulation {
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .admin-body .orders-admin-table {
+    min-width: 980px;
+  }
 }
 
 .admin-body .account-photo-avatar img,
@@ -313,3 +714,24 @@
     width: 100%;
   }
 }
+.admin-delete-form { display: inline-flex; margin: 0; }
+.admin-role-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 7px; }
+.admin-delete-button {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid rgba(163, 45, 50, .26);
+  border-radius: 9px;
+  color: #92282e;
+  background: #fff8f7;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: color .16s ease, background-color .16s ease, border-color .16s ease;
+}
+.admin-delete-button:hover { border-color: #a32d32; color: #fff; background: #a32d32; }
+.admin-delete-button:focus-visible { outline: 3px solid rgba(163, 45, 50, .38); outline-offset: 2px; }

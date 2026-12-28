@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Helpers;
 
-use App\Repositories\SiteRepository;
+use App\Modules\Contenus\Models\SiteRepository;
 use App\Services\PanierService;
 use App\Services\PanierLivreService;
 use PDO;

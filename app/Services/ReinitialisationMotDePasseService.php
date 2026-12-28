@@ -40,7 +40,7 @@ final class ReinitialisationMotDePasseService
                 ? ' FOR UPDATE'
                 : '';
             $requete = $this->connexion->prepare(
-                "SELECT id, prenom
+                "SELECT id, prenom, email
                  FROM utilisateurs
                  WHERE email = :email AND statut = 'actif'
                  LIMIT 1" . $verrou
@@ -153,13 +153,13 @@ final class ReinitialisationMotDePasseService
         try {
             if ($this->envoyerCourriel !== null) {
                 $envoye = ($this->envoyerCourriel)(
-                    $courriel,
+                    (string) $utilisateur['email'],
                     '[La Pharmacie Verte] Réinitialisation du mot de passe',
                     $corps
                 );
             } else {
                 $identifiantFile = (new EmailQueueService($this->connexion))->mettreEnFile(
-                    $courriel,
+                    (string) $utilisateur['email'],
                     'reinitialisation_mot_de_passe',
                     [
                         'prenom' => (string) $utilisateur['prenom'],

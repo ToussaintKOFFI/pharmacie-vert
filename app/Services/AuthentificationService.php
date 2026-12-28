@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Helpers\AdminAccess;
-use App\Repositories\ClientRepository;
+use App\Modules\Auth\Models\ClientRepository;
 use PDO;
 
 final class AuthentificationService
@@ -22,6 +22,10 @@ final class AuthentificationService
         $utilisateur = (new ClientRepository($this->connexion))->trouverParCourriel($courriel);
         $authentifie = $utilisateur !== null
             && $utilisateur['statut'] === 'actif'
+            && (!array_key_exists('mot_de_passe_configure', $utilisateur)
+                || (bool) $utilisateur['mot_de_passe_configure'])
+            && is_string($utilisateur['mot_de_passe'] ?? null)
+            && $utilisateur['mot_de_passe'] !== ''
             && password_verify($motDePasse, $utilisateur['mot_de_passe']);
 
         if ($authentifie && $administrateurUniquement) {

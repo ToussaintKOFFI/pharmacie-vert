@@ -102,6 +102,35 @@ final class ReservationStockService
         }
     }
 
+    public function libererPourCommande(int $commandeId): void
+    {
+        if ($commandeId < 1) {
+            throw new ErreurApplication('Commande invalide.', 422);
+        }
+        $transactionLocale = !$this->connexion->inTransaction();
+        if ($transactionLocale) {
+            $this->connexion->beginTransaction();
+        }
+        try {
+            $requete = $this->connexion->prepare(
+                "SELECT id, produit_id, lot_id, quantite FROM reservations_stock
+                 WHERE commande_id = :commande AND statut = 'active' FOR UPDATE"
+            );
+            $requete->execute(['commande' => $commandeId]);
+            foreach ($requete->fetchAll(PDO::FETCH_ASSOC) as $reservation) {
+                $this->libererLigne($reservation);
+            }
+            if ($transactionLocale) {
+                $this->connexion->commit();
+            }
+        } catch (Throwable $exception) {
+            if ($transactionLocale && $this->connexion->inTransaction()) {
+                $this->connexion->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
     public function confirmerPourCommande(int $commandeId): void
     {
         $transactionLocale = !$this->connexion->inTransaction();
@@ -195,9 +224,22 @@ final class ReservationStockService
              FOR UPDATE"
         );
         $lots->execute(['produit_id' => $produitId]);
+        $lotsDisponibles = $lots->fetchAll(PDO::FETCH_ASSOC);
+        $stockAvant = array_sum(array_map(static fn(array $lot): int => (int) $lot['quantite_restante'], $lotsDisponibles));
+        $produitRequete = $this->connexion->prepare(
+            'SELECT produit.id, produit.nom, produit.reference, produit.stock_minimum, image.chemin_image AS image_url
+             FROM produits produit
+             LEFT JOIN produit_images image ON image.id = (
+                 SELECT pi.id FROM produit_images pi
+                 WHERE pi.produit_id = produit.id ORDER BY pi.est_principale DESC, pi.ordre, pi.id LIMIT 1
+             )
+             WHERE produit.id = :id LIMIT 1'
+        );
+        $produitRequete->execute(['id' => $produitId]);
+        $produit = $produitRequete->fetch(PDO::FETCH_ASSOC) ?: null;
         $restant = $quantite;
 
-        foreach ($lots->fetchAll() as $lot) {
+        foreach ($lotsDisponibles as $lot) {
             if ($restant <= 0) {
                 break;
             }
@@ -231,6 +273,16 @@ final class ReservationStockService
 
         if ($restant > 0) {
             throw new ErreurApplication('Le stock disponible est insuffisant.', 409);
+        }
+        if ($produit !== null) {
+            $stockApres = max(0, $stockAvant - $quantite);
+            (new NotificationEventDispatcher($this->connexion))->stock(
+                $produit,
+                $stockAvant,
+                $stockApres,
+                (int) $produit['stock_minimum'],
+                'reservation:' . $produitId . ':' . (string) hrtime(true)
+            );
         }
     }
 
