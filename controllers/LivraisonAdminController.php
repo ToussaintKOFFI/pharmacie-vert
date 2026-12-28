@@ -20,7 +20,7 @@ final class LivraisonAdminController
         $connexion = Database::connexion();
         $utilisateurId = AdminAccess::exiger($connexion, ['livraisons.gerer']);
         $zones = $connexion->query(
-            'SELECT id, nom, pays, ville, commune, quartier, frais_fixes,
+            'SELECT id, nom, pays, ville, commune, quartier, frais_fixes, frais_par_kg,
                     delai_estime, statut
              FROM zones_livraison
              ORDER BY statut DESC, pays, ville, commune, nom, id'
@@ -33,7 +33,7 @@ final class LivraisonAdminController
                 throw new ErreurApplication('La zone demandée est invalide.', 422);
             }
             $requete = $connexion->prepare(
-                'SELECT id, nom, pays, ville, commune, quartier, frais_fixes,
+                'SELECT id, nom, pays, ville, commune, quartier, frais_fixes, frais_par_kg,
                         delai_estime, statut
                  FROM zones_livraison WHERE id = :id LIMIT 1'
             );
@@ -88,6 +88,7 @@ final class LivraisonAdminController
             throw new ErreurApplication('Renseignez la commune lorsque la zone précise un quartier.', 422);
         }
         $fraisFixes = $this->montantXof($_POST['frais_fixes'] ?? null, 'forfait');
+        $fraisParKg = $this->montantXof($_POST['frais_par_kg'] ?? '0', 'kilogramme');
         $delai = $this->texte($_POST['delai_estime'] ?? null, 120, 'délai estimé', true);
         // Le schéma existant conserve un nom technique obligatoire, généré depuis la localité.
         $nom = $quartier ?? $commune ?? $ville ?? ('Zone nationale · ' . $pays);
@@ -99,7 +100,7 @@ final class LivraisonAdminController
             'commune' => $commune,
             'quartier' => $quartier,
             'frais_fixes' => $fraisFixes,
-            'frais_par_kg' => 0,
+            'frais_par_kg' => $fraisParKg,
             'delai_estime' => $delai,
             'conditions_particulieres' => null,
             'restrictions' => null,

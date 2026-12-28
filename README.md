@@ -106,7 +106,7 @@ Le logo officiel fourni est `public/assets/images/logo-pharmacie-verte.png`. Il 
 - `/client/inscription`, `/client/connexion` et `/client` offrent l’inscription, l’authentification et l’historique propre au compte connecté.
 - `/admin` et les pages `/admin/categories`, `/admin/produits`, `/admin/commandes` sont protégées par les permissions existantes. L’administration permet de gérer les catégories, produits, images et entrées de stock; les événements sont journalisés.
 - Aucun produit ou catégorie n’est prérempli. Créer et publier les données réelles depuis l’administration.
-- Le checkout des produits physiques exige une zone active dans `zones_livraison`. Le total est calculé côté serveur avec le forfait de zone, le poids des articles et le tarif au kilogramme. Une zone, un poids ou un tarif manquant bloque la commande.
+- Le checkout des produits physiques exige une zone active dans `zones_livraison` et un forfait valide. Le total est calculé côté serveur avec le forfait et, si un tarif au kilogramme est configuré, les poids positifs des articles sont obligatoires.
 - Les zones se gèrent dans `/admin/livraisons/zones` avec la permission `livraisons.gerer` : pays, ville, commune, forfait, tarif/kg, délai, conditions, restrictions et état. Les nouvelles zones sont inactives et aucune valeur n’est préremplie. Le checkout compare le pays, la ville et la commune saisis à la couverture configurée et relit le poids `poids_kg` du produit en base.
 - La zone et les frais sont enregistrés avec la commande. La pharmacie doit configurer les zones et les poids; aucun tarif n’est prérempli.
 

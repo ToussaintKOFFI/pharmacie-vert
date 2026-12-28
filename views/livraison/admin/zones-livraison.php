@@ -20,7 +20,8 @@ $zone = $zoneModification ?? null;
         <label>Commune <span>(facultative si toute la ville est couverte)</span><input name="commune" maxlength="100" value="<?= Html::echapper($zone['commune'] ?? '') ?>"></label>
         <label>Quartier <span>(facultatif si toute la commune est couverte)</span><input name="quartier" maxlength="150" value="<?= Html::echapper($zone['quartier'] ?? '') ?>"></label>
         <label>Délai estimé<input name="delai_estime" maxlength="120" value="<?= Html::echapper($zone['delai_estime'] ?? '') ?>" placeholder="Ex. 24 à 48 h" required></label>
-        <label>Frais de livraison (XOF)<input type="number" name="frais_fixes" min="0" max="5000000" step="1" value="<?= Html::echapper((string) ($zone['frais_fixes'] ?? '')) ?>" required></label>
+        <label>Forfait de livraison (XOF)<input type="number" name="frais_fixes" min="0" max="5000000" step="1" value="<?= Html::echapper((string) ($zone['frais_fixes'] ?? '')) ?>" required></label>
+        <label>Frais au poids (XOF/kg)<input type="number" name="frais_par_kg" min="0" max="5000000" step="1" value="<?= Html::echapper((string) ($zone['frais_par_kg'] ?? '0')) ?>" required></label>
         <div class="admin-form-actions">
             <button class="button button-primary" type="submit">Enregistrer la zone</button>
             <?php if ($zone): ?><a href="<?= Html::echapper(Html::url('/admin/livraisons/zones')) ?>">Ajouter une nouvelle zone</a><?php endif; ?>
@@ -31,7 +32,7 @@ $zone = $zoneModification ?? null;
     <h2>Zones configurées</h2>
     <?php if ($zones): ?>
         <div class="admin-table-wrap"><table>
-            <thead><tr><th>Pays</th><th>Ville</th><th>Commune</th><th>Quartier</th><th>Délai</th><th>Frais de livraison</th><th>État</th><th></th></tr></thead>
+            <thead><tr><th>Pays</th><th>Ville</th><th>Commune</th><th>Quartier</th><th>Délai</th><th>Forfait</th><th>Frais/kg</th><th>État</th><th></th></tr></thead>
             <tbody><?php foreach ($zones as $item): ?>
                 <tr>
                     <td><?= Html::echapper($item['pays']) ?></td>
@@ -40,6 +41,7 @@ $zone = $zoneModification ?? null;
                     <td><?= Html::echapper($item['quartier'] ?: '—') ?></td>
                     <td><?= Html::echapper($item['delai_estime'] ?: 'À renseigner') ?></td>
                     <td><?= number_format((float) $item['frais_fixes'], 0, ',', ' ') ?> XOF</td>
+                    <td><?= number_format((float) $item['frais_par_kg'], 0, ',', ' ') ?> XOF/kg</td>
                     <td><?= (int) $item['statut'] === 1 ? 'Active' : 'Inactive' ?></td>
                     <td class="admin-table-actions">
                         <a href="<?= Html::echapper(Html::url('/admin/livraisons/zones?id=' . (int) $item['id'])) ?>">Modifier</a>

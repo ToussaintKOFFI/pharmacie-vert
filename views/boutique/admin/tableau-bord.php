@@ -17,4 +17,4 @@ use App\Helpers\Html;
     <a href="<?= Html::echapper(Html::url('/admin/produits')) ?>">Gérer les produits et stocks <span aria-hidden="true">↗</span></a>
     <a href="<?= Html::echapper(Html::url('/admin/commandes')) ?>">Consulter les commandes <span aria-hidden="true">↗</span></a>
 </nav>
-<p class="admin-notice">Le passage de commande reste désactivé tant que les moyens de paiement et de livraison ne sont pas configurés.</p>
+<p class="admin-notice">Les commandes physiques peuvent être réglées à la livraison. Le checkout requiert une zone active avec un tarif; Wave n’est nécessaire que pour le paiement en ligne.</p>

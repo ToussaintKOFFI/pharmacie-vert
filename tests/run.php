@@ -1354,6 +1354,15 @@ verifier(
         && $calculLivraisonTest->calculer([['type_produit' => 'numerique', 'quantite' => 1]], null)['frais'] === 0.0,
     'La livraison doit appliquer le tarif de zone aux articles physiques et exclure les articles numériques.'
 );
+$poidsManquantBloqueTest = false;
+try {
+    $calculLivraisonTest->calculer([
+        ['type_produit' => 'physique', 'quantite' => 1],
+    ], 1, 'Cote d\'Ivoire', 'Abidjan', 'Cocody');
+} catch (ErreurApplication $exception) {
+    $poidsManquantBloqueTest = $exception->getCode() === 409;
+}
+verifier($poidsManquantBloqueTest, 'Un tarif au kilogramme doit exiger le poids positif de chaque produit physique.');
 $zoneIncoherenteTest = false;
 try {
     $calculLivraisonTest->calculer(
@@ -1392,6 +1401,7 @@ verifier(
         && str_contains($controleurLivraisonTest, 'JetonCsrf::estValide')
         && str_contains($vueLivraisonAdminTest, 'name="frais_fixes"')
         && str_contains($vueLivraisonAdminTest, 'name="frais_par_kg"')
+        && str_contains($controleurLivraisonTest, "'frais_par_kg' => \$fraisParKg")
         && str_contains($migrationLivraisonTest, "('livraisons.gerer'"),
     'Les zones doivent avoir une administration protégée avec tarifs fixes et poids, et une permission dédiée.'
 );

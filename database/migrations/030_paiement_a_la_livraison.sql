@@ -3,7 +3,7 @@
 SET @sql := (SELECT IF(
   EXISTS(SELECT 1 FROM information_schema.COLUMNS
          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'commandes' AND COLUMN_NAME = 'methode_paiement'),
-  'SELECT 1',
+  'SET @noop := 1',
   'ALTER TABLE commandes ADD COLUMN methode_paiement ENUM(''wave'',''paiement_livraison'') NULL AFTER statut_paiement'
 ));
 PREPARE stmt FROM @sql;
